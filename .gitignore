@@ -54,3 +54,7 @@ __pycache__/
 
 # Firebase Android config (uploaded to EAS as the GOOGLE_SERVICES_JSON file variable)
 google-services.json
+
+# Contains internal webhook secrets (deployed via Supabase, not committed)
+supabase/functions/telegram-webhook/
+supabase/functions/video/

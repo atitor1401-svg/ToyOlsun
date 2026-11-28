@@ -35,6 +35,10 @@ import { fetchServicesBusyOn } from '@/lib/availability';
 import { startConversation } from '@/lib/chat';
 import { shareEstimatePdf } from '@/lib/estimatePdf';
 import ChecklistModal from '@/components/planner/ChecklistModal';
+import VideoHero from '@/components/VideoHero';
+import MediaGrid from '@/components/MediaGrid';
+import VideoPlayer from '@/components/VideoPlayer';
+import { getServiceVideo, getPlaybackUrl } from '@/lib/videoUpload';
 import AvailabilityView from '@/components/calendar/AvailabilityView';
 import { useCalendarLocale } from '@/components/calendar/calendarLocale';
 import ChatThread from '@/components/chat/ChatThread';
@@ -503,6 +507,11 @@ function ImageWithLoader({ uri, width }: { uri: string; width: number }) {
 // How many catalog cards are mounted at a time (more are added on scroll).
 const CARD_BATCH = 8;
 
+// DESIGN PREVIEW: when true, the service detail shows the premium video
+// play-button as the first media slide so the look can be reviewed in Metro
+// before the native player (expo-video) ships in a build. Set false to hide.
+const PREVIEW_VIDEO = true;
+
 // Swipeable, Instagram-style photo carousel shown directly on the catalog
 // card — lets people flip through a listing's photos without opening the
 // detail view. Falls back to the single cover image when there's no album.
@@ -601,6 +610,8 @@ export default function LuxuryApp() {
     const [filterModalVisible, setFilterModalVisible] = useState<boolean>(false);
     const [checkoutModalVisible, setCheckoutModalVisible] = useState<boolean>(false);
     const [detailModalVisible, setDetailModalVisible] = useState<boolean>(false);
+    const [mediaViewer, setMediaViewer] = useState<number | null>(null);
+    const [detailVideo, setDetailVideo] = useState<{ id: string; url: string; poster?: string } | null>(null);
     const [selectedItem, setSelectedItem] = useState<ServiceItem | null>(null);
     const [reviews, setReviews] = useState<Review[]>([]);
     const [minPrice, setMinPrice] = useState<string>('');
@@ -957,9 +968,21 @@ const sendToTelegram = async (promo: PromoState | null, items: ServiceItem[]): P
     const openDetail = (item: ServiceItem) => {
         metaEvents.viewService(item);
         logServiceEvent(item.id, 'view');
+        setMediaViewer(null); // always start on the thumbnail grid, not a left-open photo
+        setDetailVideo(null);
         setSelectedItem(item);
         translateY.setValue(0);
         setDetailModalVisible(true);
+        // Fetch this service's video (if any) + a short-lived playback URL.
+        (async () => {
+            try {
+                const v = await getServiceVideo(Number(item.id));
+                if (v && v.status === 'ready') {
+                    const url = await getPlaybackUrl(v.id);
+                    setDetailVideo({ id: v.id, url, poster: v.thumbnail_url || item.images?.[0] || item.img });
+                }
+            } catch { /* no video / offline — show photos only */ }
+        })();
     };
 
     // "Message the partner": needs a customer account; opens (or reuses) the chat.
@@ -1686,15 +1709,22 @@ const sendToTelegram = async (promo: PromoState | null, items: ServiceItem[]): P
                         <IconButton icon="x" onPress={() => setDetailModalVisible(false)} style={styles.closeXBtn} />
                         {selectedItem && (
                             <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
-                                {selectedItem.images && selectedItem.images.length > 0 ? (
-                                    <ScrollView horizontal pagingEnabled showsHorizontalScrollIndicator={false} decelerationRate="fast" snapToInterval={width - 40} snapToAlignment="start" style={{ marginBottom: 12 }}>
-                                        {selectedItem.images.map((imgUrl, idx) => (
-                                            <ImageWithLoader key={idx} uri={imgUrl} width={width - 40} />
-                                        ))}
-                                    </ScrollView>
-                                ) : (
-                                    <Image source={{ uri: selectedItem.img }} style={styles.detailImg} />
-                                )}
+                                {(() => {
+                                    const imgs = (selectedItem.images && selectedItem.images.length > 0)
+                                        ? selectedItem.images
+                                        : (selectedItem.img ? [selectedItem.img] : []);
+                                    return (
+                                        <View style={{ marginBottom: 14 }}>
+                                            <MediaGrid
+                                                images={imgs}
+                                                width={width - 40}
+                                                hasVideo={!!detailVideo}
+                                                videoPoster={detailVideo?.poster || imgs[0]}
+                                                onOpen={(i) => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); setMediaViewer(i); }}
+                                            />
+                                        </View>
+                                    );
+                                })()}
                                 <Text style={styles.detailTitle}>{selectedItem.title}</Text>
                                 {verifiedIds.has(String(selectedItem.id)) && (
                                     <View style={styles.verifiedPill}>
@@ -1783,6 +1813,41 @@ const sendToTelegram = async (promo: PromoState | null, items: ServiceItem[]): P
                                 onClose={() => setChat(null)}
                             />
                         )}
+                        {mediaViewer !== null && selectedItem && (() => {
+                            const imgs = (selectedItem.images && selectedItem.images.length > 0)
+                                ? selectedItem.images
+                                : (selectedItem.img ? [selectedItem.img] : []);
+                            const media: { type: 'video' | 'image'; uri?: string }[] = [
+                                ...(detailVideo ? [{ type: 'video' as const, uri: detailVideo.poster || imgs[0] }] : []),
+                                ...imgs.map((u) => ({ type: 'image' as const, uri: u })),
+                            ];
+                            return (
+                                <View style={styles.mediaViewer}>
+                                    <ScrollView
+                                        horizontal
+                                        pagingEnabled
+                                        showsHorizontalScrollIndicator={false}
+                                        style={{ flex: 1 }}
+                                        contentOffset={{ x: mediaViewer * width, y: 0 }}
+                                    >
+                                        {media.map((m, i) => (
+                                            <View key={i} style={{ width, height: '100%', alignItems: 'center', justifyContent: 'center' }}>
+                                                {m.type === 'image' ? (
+                                                    <TouchableOpacity activeOpacity={1} onPress={() => setMediaViewer(null)} style={{ width: '100%', height: '82%' }}>
+                                                        <Image source={{ uri: m.uri }} style={{ width: '100%', height: '100%' }} contentFit="contain" transition={150} />
+                                                    </TouchableOpacity>
+                                                ) : (
+                                                    <View style={{ width: width - 40 }}>
+                                                        <VideoPlayer source={detailVideo?.url} poster={detailVideo?.poster || imgs[0]} width={width - 40} />
+                                                    </View>
+                                                )}
+                                            </View>
+                                        ))}
+                                    </ScrollView>
+                                    <IconButton icon="x" onPress={() => setMediaViewer(null)} style={styles.mediaViewerClose} />
+                                </View>
+                            );
+                        })()}
                     </Animated.View>
                 </KeyboardAvoidingView>
             </Modal>
@@ -2024,6 +2089,10 @@ const styles = StyleSheet.create(premiumStyles(scaled({
     closeXBtn: { alignSelf: 'flex-end', padding: 4, marginBottom: 8 },
     closeXBtnText: { fontSize: 22, color: '#8A7E75', fontWeight: '300' },
     detailImg: { width: '100%', height: 200, borderRadius: 12, marginBottom: 14 },
+    mediaViewer: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(20,16,12,0.97)', zIndex: 50 },
+    mediaViewerClose: { position: 'absolute', top: 16, right: 16, zIndex: 2 },
+    mediaViewerImg: { width: '100%', height: '82%', borderRadius: 14 },
+    mediaViewerNote: { color: 'rgba(255,255,255,0.7)', fontSize: 13, textAlign: 'center', marginTop: 14 },
     detailTitle: { fontSize: 18, fontWeight: '700', color: '#2C2623', marginBottom: 4 },
     detailPrice: { fontSize: 16, fontWeight: '700', color: '#D4AF37', marginBottom: 10 },
     detailDesc: { fontSize: 13, color: '#6A625C', lineHeight: 18, marginBottom: 10 },
