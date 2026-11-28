@@ -10,6 +10,11 @@ import { supabase } from './supabase';
 let VT: any = null;
 try { VT = require('expo-video-thumbnails'); } catch (_e) { VT = null; }
 
+// Guarded native compressor (present in the next build). Reliably transcodes
+// to ~720p H.264 so uploads aren't 50+ MB. Absent -> original is uploaded.
+let Compressor: any = null;
+try { Compressor = require('react-native-compressor'); } catch (_e) { Compressor = null; }
+
 async function makeThumbnail(serviceId: number, videoUri: string): Promise<string | undefined> {
   if (!VT?.getThumbnailAsync) return undefined;
   const { uri } = await VT.getThumbnailAsync(videoUri, { time: 1000, quality: 0.5 });
@@ -43,8 +48,16 @@ export type UploadOpts = { contentType?: string; onProgress?: (fraction: number)
 
 /** Uploads a local video file to R2 for a service and returns the video id. */
 export async function uploadServiceVideo(serviceId: number, fileUri: string, opts: UploadOpts = {}): Promise<string> {
-  const contentType = opts.contentType || (fileUri.toLowerCase().endsWith('.mov') ? 'video/quicktime' : 'video/mp4');
-  const info = await FileSystem.getInfoAsync(fileUri);
+  // Compress to ~720p H.264 first (native lib; skipped when absent -> original).
+  let srcUri = fileUri;
+  let contentType = opts.contentType || (fileUri.toLowerCase().endsWith('.mov') ? 'video/quicktime' : 'video/mp4');
+  try {
+    if (Compressor?.Video?.compress) {
+      const out = await Compressor.Video.compress(fileUri, { compressionMethod: 'manual', maxSize: 1280, bitrate: 2500000 });
+      if (out) { srcUri = out; contentType = 'video/mp4'; }
+    }
+  } catch (_e) { /* compression failed — upload original */ }
+  const info = await FileSystem.getInfoAsync(srcUri);
   const size = (info as any)?.size || 0;
   if (!size) throw new Error('empty_file');
   if (size > MAX_VIDEO_SIZE) throw Object.assign(new Error('too_large'), { max: MAX_VIDEO_SIZE });
@@ -53,7 +66,7 @@ export async function uploadServiceVideo(serviceId: number, fileUri: string, opt
 
   const task = FileSystem.createUploadTask(
     upload_url,
-    fileUri,
+    srcUri,
     {
       httpMethod: 'PUT',
       uploadType: FileSystem.FileSystemUploadType.BINARY_CONTENT,
@@ -70,7 +83,7 @@ export async function uploadServiceVideo(serviceId: number, fileUri: string, opt
     throw Object.assign(new Error('upload_failed'), { status: res?.status });
   }
   let thumbnail_url: string | undefined;
-  try { thumbnail_url = await makeThumbnail(serviceId, fileUri); } catch (_e) { /* no thumbnail — falls back to a photo */ }
+  try { thumbnail_url = await makeThumbnail(serviceId, srcUri); } catch (_e) { /* no thumbnail — falls back to a photo */ }
   await call('confirm', { video_id, thumbnail_url });
   return video_id as string;
 }

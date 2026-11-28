@@ -729,9 +729,6 @@ function ServiceForm({
         const result = await ImagePicker.launchImageLibraryAsync({
             mediaTypes: ['videos'],
             videoMaxDuration: 60,
-            // iOS: transcodes to 720p H.264 on export (real compression).
-            // Android ignores this — the size/duration limits are the safeguard there.
-            videoExportPreset: ImagePicker.VideoExportPreset.H264_1280x720,
             quality: 1,
         });
         if (result.canceled || !result.assets?.length) return;
