@@ -8,12 +8,15 @@ import VideoHero from './VideoHero';
 let VideoMod: any = null;
 try { VideoMod = require('expo-video'); } catch (_e) { VideoMod = null; }
 
-function NativePlayer({ source, style, autoPlay }: { source: string; style?: any; autoPlay?: boolean }) {
+function NativePlayer({ source, style, active }: { source: string; style?: any; active?: boolean }) {
   const player = VideoMod.useVideoPlayer(source, (p: any) => {
     p.loop = false;
     p.audioMixingMode = 'doNotMix';
-    if (autoPlay) p.play();
   });
+  // Play only while this slide is active; pause (stop audio) when swiped away.
+  React.useEffect(() => {
+    try { if (active === false) player.pause(); else player.play(); } catch (_e) { /* ignore */ }
+  }, [active, player]);
   return (
     <VideoMod.VideoView
       player={player}
@@ -37,8 +40,8 @@ class PlayerBoundary extends React.Component<
 }
 
 export default function VideoPlayer({
-  source, poster, width, autoPlay = true,
-}: { source?: string; poster?: string; width: number; autoPlay?: boolean }) {
+  source, poster, width, active = true,
+}: { source?: string; poster?: string; width: number; active?: boolean }) {
   const fallback = <VideoHero poster={poster} width={width} />;
   // No native module in this build, or no playback url yet → show the poster.
   if (!VideoMod?.VideoView || !source) return fallback;
@@ -46,7 +49,7 @@ export default function VideoPlayer({
     <PlayerBoundary fallback={fallback}>
       <NativePlayer
         source={source}
-        autoPlay={autoPlay}
+        active={active}
         style={{ width, aspectRatio: 4 / 5, borderRadius: 12, backgroundColor: '#000' }}
       />
     </PlayerBoundary>

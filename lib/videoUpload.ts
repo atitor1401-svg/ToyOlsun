@@ -92,6 +92,17 @@ export async function getServiceVideo(serviceId: number): Promise<{ id: string; 
   return (data as any) || null;
 }
 
+/** All non-failed videos for a service (oldest first). */
+export async function getServiceVideos(serviceId: number): Promise<{ id: string; status: string }[]> {
+  const { data } = await supabase
+    .from('service_video')
+    .select('id,status')
+    .eq('service_id', serviceId)
+    .neq('status', 'failed')
+    .order('created_at', { ascending: true });
+  return (data as any) || [];
+}
+
 /** Short-lived playback URL for a ready video. */
 export async function getPlaybackUrl(videoId: string): Promise<string> {
   const { url } = await call('playback', { video_id: videoId });

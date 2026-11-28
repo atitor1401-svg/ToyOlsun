@@ -6,9 +6,8 @@ import { Ionicons } from '@expo/vector-icons';
 type Props = {
   images?: string[];
   width: number;              // container width
-  hasVideo?: boolean;
-  videoPoster?: string;
-  /** flat tile index: 0 = video (when present), then the photos */
+  videos?: string[];          // poster uris, one tile per video
+  /** flat tile index: videos first, then the photos */
   onOpen?: (index: number) => void;
 };
 
@@ -17,13 +16,13 @@ type Props = {
  * The video (when present) is the first tile with a play overlay; the rest
  * are photo thumbnails. Tapping a tile opens it in the full-screen viewer.
  */
-export default function MediaGrid({ images = [], width, hasVideo, videoPoster, onOpen }: Props) {
+export default function MediaGrid({ images = [], width, videos = [], onOpen }: Props) {
   const gap = 4;
   const cell = Math.floor((width - gap * 2) / 3);
 
-  const tiles: { type: 'video' | 'image'; uri?: string; i: number }[] = [];
-  if (hasVideo) tiles.push({ type: 'video', uri: videoPoster, i: -1 });
-  images.forEach((uri, i) => tiles.push({ type: 'image', uri, i }));
+  const tiles: { type: 'video' | 'image'; uri?: string }[] = [];
+  videos.forEach((vp) => tiles.push({ type: 'video', uri: vp }));
+  images.forEach((uri) => tiles.push({ type: 'image', uri }));
 
   return (
     <View style={[styles.grid, { width }]}>

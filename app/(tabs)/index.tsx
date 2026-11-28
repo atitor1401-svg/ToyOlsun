@@ -611,7 +611,9 @@ export default function LuxuryApp() {
     const [checkoutModalVisible, setCheckoutModalVisible] = useState<boolean>(false);
     const [detailModalVisible, setDetailModalVisible] = useState<boolean>(false);
     const [mediaViewer, setMediaViewer] = useState<number | null>(null);
-    const [detailVideo, setDetailVideo] = useState<{ id: string; url: string; poster?: string } | null>(null);
+    const [detailVideos, setDetailVideos] = useState<{ id: string; url?: string; poster?: string }[]>([]);
+    const [videoMap, setVideoMap] = useState<Record<number, { id: string; poster?: string }[]>>({});
+    const [viewerIndex, setViewerIndex] = useState(0);
     const [selectedItem, setSelectedItem] = useState<ServiceItem | null>(null);
     const [reviews, setReviews] = useState<Review[]>([]);
     const [minPrice, setMinPrice] = useState<string>('');
@@ -707,6 +709,18 @@ const { data, error } = await Promise.race([
             if (data && !error) {
                 setServices(data as ServiceItem[]);
                 setLoadError(false);
+                // Preload which services have ready videos so the tiles show instantly.
+                supabase.from('service_video').select('id,service_id,thumbnail_url').eq('status', 'ready')
+                    .order('created_at', { ascending: true })
+                    .then(({ data: vids }) => {
+                        if (!vids) return;
+                        const m: Record<number, { id: string; poster?: string }[]> = {};
+                        for (const v of vids as any[]) {
+                            const sid = Number(v.service_id);
+                            (m[sid] = m[sid] || []).push({ id: v.id, poster: v.thumbnail_url || undefined });
+                        }
+                        setVideoMap(m);
+                    });
             } else {
                 setLoadError(true);
             }
@@ -969,20 +983,19 @@ const sendToTelegram = async (promo: PromoState | null, items: ServiceItem[]): P
         metaEvents.viewService(item);
         logServiceEvent(item.id, 'view');
         setMediaViewer(null); // always start on the thumbnail grid, not a left-open photo
-        setDetailVideo(null);
+        setViewerIndex(0);
+        // Show video tiles instantly from the preloaded map; fetch each short-
+        // lived playback URL in the background (off the open path, so no delay).
+        const vms = videoMap[Number(item.id)] || [];
+        setDetailVideos(vms.map((v) => ({ id: v.id, poster: v.poster || item.images?.[0] || item.img })));
+        vms.forEach((v) => {
+            getPlaybackUrl(v.id)
+                .then((url) => setDetailVideos((prev) => prev.map((d) => (d.id === v.id ? { ...d, url } : d))))
+                .catch(() => {});
+        });
         setSelectedItem(item);
         translateY.setValue(0);
         setDetailModalVisible(true);
-        // Fetch this service's video (if any) + a short-lived playback URL.
-        (async () => {
-            try {
-                const v = await getServiceVideo(Number(item.id));
-                if (v && v.status === 'ready') {
-                    const url = await getPlaybackUrl(v.id);
-                    setDetailVideo({ id: v.id, url, poster: v.thumbnail_url || item.images?.[0] || item.img });
-                }
-            } catch { /* no video / offline — show photos only */ }
-        })();
     };
 
     // "Message the partner": needs a customer account; opens (or reuses) the chat.
@@ -1718,9 +1731,8 @@ const sendToTelegram = async (promo: PromoState | null, items: ServiceItem[]): P
                                             <MediaGrid
                                                 images={imgs}
                                                 width={width - 40}
-                                                hasVideo={!!detailVideo}
-                                                videoPoster={detailVideo?.poster || imgs[0]}
-                                                onOpen={(i) => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); setMediaViewer(i); }}
+                                                videos={detailVideos.map((v) => v.poster || imgs[0] || '')}
+                                                onOpen={(i) => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); setViewerIndex(i); setMediaViewer(i); }}
                                             />
                                         </View>
                                     );
@@ -1817,8 +1829,8 @@ const sendToTelegram = async (promo: PromoState | null, items: ServiceItem[]): P
                             const imgs = (selectedItem.images && selectedItem.images.length > 0)
                                 ? selectedItem.images
                                 : (selectedItem.img ? [selectedItem.img] : []);
-                            const media: { type: 'video' | 'image'; uri?: string }[] = [
-                                ...(detailVideo ? [{ type: 'video' as const, uri: detailVideo.poster || imgs[0] }] : []),
+                            const media: { type: 'video' | 'image'; uri?: string; vid?: { id: string; url?: string; poster?: string } }[] = [
+                                ...detailVideos.map((v) => ({ type: 'video' as const, uri: v.poster || imgs[0], vid: v })),
                                 ...imgs.map((u) => ({ type: 'image' as const, uri: u })),
                             ];
                             return (
@@ -1829,6 +1841,7 @@ const sendToTelegram = async (promo: PromoState | null, items: ServiceItem[]): P
                                         showsHorizontalScrollIndicator={false}
                                         style={{ flex: 1 }}
                                         contentOffset={{ x: mediaViewer * width, y: 0 }}
+                                        onMomentumScrollEnd={(e) => setViewerIndex(Math.round(e.nativeEvent.contentOffset.x / width))}
                                     >
                                         {media.map((m, i) => (
                                             <View key={i} style={{ width, height: '100%', alignItems: 'center', justifyContent: 'center' }}>
@@ -1838,7 +1851,7 @@ const sendToTelegram = async (promo: PromoState | null, items: ServiceItem[]): P
                                                     </TouchableOpacity>
                                                 ) : (
                                                     <View style={{ width: width - 40 }}>
-                                                        <VideoPlayer source={detailVideo?.url} poster={detailVideo?.poster || imgs[0]} width={width - 40} />
+                                                        <VideoPlayer source={m.vid?.url} poster={m.vid?.poster || imgs[0]} width={width - 40} active={viewerIndex === i} />
                                                     </View>
                                                 )}
                                             </View>

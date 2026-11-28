@@ -13,7 +13,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 import { decode } from 'base64-arraybuffer';
 import { supabase } from '../../lib/supabase';
 import { registerForPushNotificationsAsync, sendLocalTestNotification, getNotificationPermissionStatus } from '../../lib/notifications';
-import { uploadServiceVideo, deleteServiceVideo, getServiceVideo, MAX_VIDEO_SIZE } from '../../lib/videoUpload';
+import { uploadServiceVideo, deleteServiceVideo, getServiceVideos, MAX_VIDEO_SIZE } from '../../lib/videoUpload';
 import { AdBanner } from '@/components/AdBanner';
 import { Button } from '@/components/ui/Button';
 import { IconButton } from '@/components/ui/IconButton';
@@ -682,12 +682,14 @@ function ServiceForm({
     const [description, setDescription] = useState(initial?.description || '');
     const [capacity, setCapacity] = useState(initial?.capacity || '');
     const [images, setImages] = useState<string[]>(initial?.images || []);
-    const [videoUri, setVideoUri] = useState<string | null>(null); // newly picked local video (not yet uploaded)
-    const [existingVideo, setExistingVideo] = useState<{ id: string; status: string } | null>(null);
+    const [videoUris, setVideoUris] = useState<string[]>([]); // newly picked local videos (not yet uploaded)
+    const [existingVideos, setExistingVideos] = useState<{ id: string; status: string }[]>([]);
     const [videoProgress, setVideoProgress] = useState<number | null>(null);
+    const MAX_VIDEOS = 3;
+    const videoCount = videoUris.length + existingVideos.length;
     useEffect(() => {
         const sid = initial?.id;
-        if (sid != null) getServiceVideo(Number(sid)).then(setExistingVideo).catch(() => {});
+        if (sid != null) getServiceVideos(Number(sid)).then(setExistingVideos).catch(() => {});
     }, [initial?.id]);
     const legacyTagToId = (tagText: string): string | null => {
         for (const catTags of Object.values(CATEGORY_TAGS)) {
@@ -721,6 +723,7 @@ function ServiceForm({
 
     const pickVideo = async () => {
         if (!title.trim()) { Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning); return; }
+        if (videoCount >= MAX_VIDEOS) { Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning); return; }
         const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
         if (!permission.granted) return;
         const result = await ImagePicker.launchImageLibraryAsync({
@@ -742,14 +745,12 @@ function ServiceForm({
             );
             return;
         }
-        setVideoUri(asset.uri);
+        setVideoUris((prev) => [...prev, asset.uri]);
         Haptics.selectionAsync();
     };
-    const removeExistingVideo = async () => {
-        if (!existingVideo) return;
-        const v = existingVideo;
-        setExistingVideo(null);
-        try { await deleteServiceVideo(v.id); } catch { setExistingVideo(v); }
+    const removeExistingVideo = async (v: { id: string; status: string }) => {
+        setExistingVideos((prev) => prev.filter((x) => x.id !== v.id));
+        try { await deleteServiceVideo(v.id); } catch { setExistingVideos((prev) => [...prev, v]); }
     };
 
     const pickImages = async () => {
@@ -851,21 +852,22 @@ function ServiceForm({
                 if (error) throw error;
                 serviceId = ins?.id != null ? Number(ins.id) : undefined;
             }
-            // Upload a newly picked video now that we have a service id.
-            if (videoUri && serviceId) {
-                try {
-                    setVideoProgress(0);
-                    await uploadServiceVideo(serviceId, videoUri, { onProgress: setVideoProgress });
-                    setVideoUri(null);
-                } catch (ve) {
-                    console.error('Video upload error:', ve);
-                    Alert.alert(
-                        lang === 'ru' ? 'Видео не загружено' : lang === 'en' ? 'Video not uploaded' : 'Video yüklənmədi',
-                        lang === 'ru' ? 'Услуга сохранена, но видео не загрузилось. Попробуйте добавить его снова.' : lang === 'en' ? 'The service was saved, but the video did not upload. Try adding it again.' : 'Xidmət yadda saxlanıldı, amma video yüklənmədi. Yenidən əlavə etməyə çalışın.',
-                    );
-                } finally {
-                    setVideoProgress(null);
+            // Upload newly picked videos now that we have a service id.
+            if (videoUris.length && serviceId) {
+                for (const uri of videoUris) {
+                    try {
+                        setVideoProgress(0);
+                        await uploadServiceVideo(serviceId, uri, { onProgress: setVideoProgress });
+                    } catch (ve) {
+                        console.error('Video upload error:', ve);
+                        Alert.alert(
+                            lang === 'ru' ? 'Видео не загружено' : lang === 'en' ? 'Video not uploaded' : 'Video yüklənmədi',
+                            lang === 'ru' ? 'Услуга сохранена, но одно видео не загрузилось.' : lang === 'en' ? 'The service was saved, but a video did not upload.' : 'Xidmət yadda saxlanıldı, amma bir video yüklənmədi.',
+                        );
+                    }
                 }
+                setVideoUris([]);
+                setVideoProgress(null);
             }
             Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
             onSaved();
@@ -958,12 +960,21 @@ function ServiceForm({
             <TextInput style={styles.partnerInput} value={capacity} onChangeText={setCapacity} placeholder={t.partnerCapacityPh} placeholderTextColor="#A0968E" />
 
             <Text style={styles.partnerLabel}>
-                {lang === 'ru' ? 'Фото и видео' : lang === 'en' ? 'Photos & video' : 'Şəkil və video'} ({images.length}/6{(videoUri || existingVideo) ? ' + video' : ''})
+                {lang === 'ru' ? 'Фото и видео' : lang === 'en' ? 'Photos & video' : 'Şəkil və video'} ({images.length}/6 · {videoCount}/{MAX_VIDEOS} video)
             </Text>
-            {(images.length > 0 || videoUri || existingVideo) && (
+            {(images.length > 0 || videoCount > 0) && (
                 <View style={styles.partnerImageGrid}>
-                    {(videoUri || existingVideo) && (
-                        <View style={styles.partnerImageGridItem}>
+                    {existingVideos.map((v) => (
+                        <View key={v.id} style={styles.partnerImageGridItem}>
+                            <View style={[styles.partnerImageGridImg, { backgroundColor: '#2C2623', alignItems: 'center', justifyContent: 'center' }]}>
+                                <Feather name="play" size={26} color="#fff" />
+                                <Text style={{ position: 'absolute', bottom: 6, color: '#fff', fontSize: 11, fontWeight: '700', letterSpacing: 0.5 }}>VİDEO</Text>
+                            </View>
+                            <IconButton icon="x" size={22} variant="dark" onPress={() => removeExistingVideo(v)} style={styles.partnerImageRemoveBtn} />
+                        </View>
+                    ))}
+                    {videoUris.map((uri) => (
+                        <View key={uri} style={styles.partnerImageGridItem}>
                             <View style={[styles.partnerImageGridImg, { backgroundColor: '#2C2623', alignItems: 'center', justifyContent: 'center' }]}>
                                 <Feather name="play" size={26} color="#fff" />
                                 <Text style={{ position: 'absolute', bottom: 6, color: '#fff', fontSize: 11, fontWeight: '700', letterSpacing: 0.5 }}>VİDEO</Text>
@@ -973,10 +984,10 @@ function ServiceForm({
                                     <Text style={{ color: '#fff', fontWeight: '700' }}>{Math.round(videoProgress * 100)}%</Text>
                                 </View>
                             ) : (
-                                <IconButton icon="x" size={22} variant="dark" onPress={() => { if (videoUri) setVideoUri(null); else removeExistingVideo(); }} style={styles.partnerImageRemoveBtn} />
+                                <IconButton icon="x" size={22} variant="dark" onPress={() => setVideoUris((prev) => prev.filter((u) => u !== uri))} style={styles.partnerImageRemoveBtn} />
                             )}
                         </View>
-                    )}
+                    ))}
                     {images.map((url, idx) => (
                         <View key={idx} style={styles.partnerImageGridItem}>
                             <Image source={{ uri: url }} style={styles.partnerImageGridImg} resizeMode="cover" />
@@ -995,7 +1006,7 @@ function ServiceForm({
                         style={[styles.partnerImagePickBtn, { flex: 1 }]}
                     />
                 )}
-                {!(videoUri || existingVideo) && (
+                {videoCount < MAX_VIDEOS && (
                     <Button
                         label={lang === 'ru' ? '🎬 Видео' : lang === 'en' ? '🎬 Video' : '🎬 Video'}
                         variant="ghost"
@@ -1114,8 +1125,8 @@ function Dashboard({ lang, onLogout, onClose }: { lang: Language; onLogout: () =
         // cascade-delete with the service, which would otherwise orphan the
         // actual file in R2.
         try {
-            const v = await getServiceVideo(Number(deleteTarget.id));
-            if (v) await deleteServiceVideo(v.id);
+            const vids = await getServiceVideos(Number(deleteTarget.id));
+            for (const v of vids) await deleteServiceVideo(v.id);
         } catch (e) { console.error('Video cleanup error:', e); }
         const { error } = await supabase.from('service').delete().eq('id', deleteTarget.id);
         if (!error) {
