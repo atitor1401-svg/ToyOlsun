@@ -106,10 +106,16 @@ export async function getServiceVideo(serviceId: number): Promise<{ id: string; 
 }
 
 /** All non-failed videos for a service (oldest first). */
-export async function getServiceVideos(serviceId: number): Promise<{ id: string; status: string }[]> {
+/** Local thumbnail frame for preview before upload (needs native lib). */
+export async function localVideoThumb(videoUri: string): Promise<string | undefined> {
+  if (!VT?.getThumbnailAsync) return undefined;
+  try { const { uri } = await VT.getThumbnailAsync(videoUri, { time: 1000, quality: 0.6 }); return uri; } catch (_e) { return undefined; }
+}
+
+export async function getServiceVideos(serviceId: number): Promise<{ id: string; status: string; thumbnail_url?: string }[]> {
   const { data } = await supabase
     .from('service_video')
-    .select('id,status')
+    .select('id,status,thumbnail_url')
     .eq('service_id', serviceId)
     .neq('status', 'failed')
     .order('created_at', { ascending: true });

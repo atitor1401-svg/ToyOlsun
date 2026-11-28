@@ -13,7 +13,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 import { decode } from 'base64-arraybuffer';
 import { supabase } from '../../lib/supabase';
 import { registerForPushNotificationsAsync, sendLocalTestNotification, getNotificationPermissionStatus } from '../../lib/notifications';
-import { uploadServiceVideo, deleteServiceVideo, getServiceVideos, MAX_VIDEO_SIZE } from '../../lib/videoUpload';
+import { uploadServiceVideo, deleteServiceVideo, getServiceVideos, localVideoThumb, MAX_VIDEO_SIZE } from '../../lib/videoUpload';
 import { AdBanner } from '@/components/AdBanner';
 import { Button } from '@/components/ui/Button';
 import { IconButton } from '@/components/ui/IconButton';
@@ -682,8 +682,8 @@ function ServiceForm({
     const [description, setDescription] = useState(initial?.description || '');
     const [capacity, setCapacity] = useState(initial?.capacity || '');
     const [images, setImages] = useState<string[]>(initial?.images || []);
-    const [videoUris, setVideoUris] = useState<string[]>([]); // newly picked local videos (not yet uploaded)
-    const [existingVideos, setExistingVideos] = useState<{ id: string; status: string }[]>([]);
+    const [videoUris, setVideoUris] = useState<{ uri: string; thumb?: string }[]>([]); // newly picked local videos (not yet uploaded)
+    const [existingVideos, setExistingVideos] = useState<{ id: string; status: string; thumbnail_url?: string }[]>([]);
     const [videoProgress, setVideoProgress] = useState<number | null>(null);
     const MAX_VIDEOS = 3;
     const videoCount = videoUris.length + existingVideos.length;
@@ -742,7 +742,8 @@ function ServiceForm({
             );
             return;
         }
-        setVideoUris((prev) => [...prev, asset.uri]);
+        const thumb = await localVideoThumb(asset.uri);
+        setVideoUris((prev) => [...prev, { uri: asset.uri, thumb }]);
         Haptics.selectionAsync();
     };
     const removeExistingVideo = async (v: { id: string; status: string }) => {
@@ -851,10 +852,10 @@ function ServiceForm({
             }
             // Upload newly picked videos now that we have a service id.
             if (videoUris.length && serviceId) {
-                for (const uri of videoUris) {
+                for (const vu of videoUris) {
                     try {
                         setVideoProgress(0);
-                        await uploadServiceVideo(serviceId, uri, { onProgress: setVideoProgress });
+                        await uploadServiceVideo(serviceId, vu.uri, { onProgress: setVideoProgress });
                     } catch (ve) {
                         console.error('Video upload error:', ve);
                         Alert.alert(
@@ -963,25 +964,33 @@ function ServiceForm({
                 <View style={styles.partnerImageGrid}>
                     {existingVideos.map((v) => (
                         <View key={v.id} style={styles.partnerImageGridItem}>
-                            <View style={[styles.partnerImageGridImg, { backgroundColor: '#2C2623', alignItems: 'center', justifyContent: 'center' }]}>
-                                <Feather name="play" size={26} color="#fff" />
-                                <Text style={{ position: 'absolute', bottom: 6, color: '#fff', fontSize: 11, fontWeight: '700', letterSpacing: 0.5 }}>VİDEO</Text>
+                            {v.thumbnail_url
+                                ? <Image source={{ uri: v.thumbnail_url }} style={styles.partnerImageGridImg} resizeMode="cover" />
+                                : <View style={[styles.partnerImageGridImg, { backgroundColor: '#2C2623' }]} />}
+                            <View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center' }} pointerEvents="none">
+                                <View style={{ width: 34, height: 34, borderRadius: 17, backgroundColor: 'rgba(0,0,0,0.5)', alignItems: 'center', justifyContent: 'center' }}>
+                                    <Feather name="play" size={16} color="#fff" style={{ marginLeft: 2 }} />
+                                </View>
                             </View>
                             <IconButton icon="x" size={22} variant="dark" onPress={() => removeExistingVideo(v)} style={styles.partnerImageRemoveBtn} />
                         </View>
                     ))}
-                    {videoUris.map((uri) => (
-                        <View key={uri} style={styles.partnerImageGridItem}>
-                            <View style={[styles.partnerImageGridImg, { backgroundColor: '#2C2623', alignItems: 'center', justifyContent: 'center' }]}>
-                                <Feather name="play" size={26} color="#fff" />
-                                <Text style={{ position: 'absolute', bottom: 6, color: '#fff', fontSize: 11, fontWeight: '700', letterSpacing: 0.5 }}>VİDEO</Text>
+                    {videoUris.map((vu) => (
+                        <View key={vu.uri} style={styles.partnerImageGridItem}>
+                            {vu.thumb
+                                ? <Image source={{ uri: vu.thumb }} style={styles.partnerImageGridImg} resizeMode="cover" />
+                                : <View style={[styles.partnerImageGridImg, { backgroundColor: '#2C2623' }]} />}
+                            <View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center' }} pointerEvents="none">
+                                <View style={{ width: 34, height: 34, borderRadius: 17, backgroundColor: 'rgba(0,0,0,0.5)', alignItems: 'center', justifyContent: 'center' }}>
+                                    <Feather name="play" size={16} color="#fff" style={{ marginLeft: 2 }} />
+                                </View>
                             </View>
                             {videoProgress !== null ? (
                                 <View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(0,0,0,0.45)', borderRadius: 12 }}>
                                     <Text style={{ color: '#fff', fontWeight: '700' }}>{Math.round(videoProgress * 100)}%</Text>
                                 </View>
                             ) : (
-                                <IconButton icon="x" size={22} variant="dark" onPress={() => setVideoUris((prev) => prev.filter((u) => u !== uri))} style={styles.partnerImageRemoveBtn} />
+                                <IconButton icon="x" size={22} variant="dark" onPress={() => setVideoUris((prev) => prev.filter((u) => u.uri !== vu.uri))} style={styles.partnerImageRemoveBtn} />
                             )}
                         </View>
                     ))}
