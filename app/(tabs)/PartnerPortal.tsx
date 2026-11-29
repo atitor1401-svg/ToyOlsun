@@ -12,7 +12,7 @@ import * as ImagePicker from 'expo-image-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import { decode } from 'base64-arraybuffer';
 import { supabase } from '../../lib/supabase';
-import { registerForPushNotificationsAsync, sendLocalTestNotification, getNotificationPermissionStatus } from '../../lib/notifications';
+import { registerForPushNotificationsAsync, sendLocalTestNotification, getNotificationPermissionStatus, unregisterPushTokenForUser } from '../../lib/notifications';
 import { uploadServiceVideo, deleteServiceVideo, getServiceVideos, localVideoThumb, MAX_VIDEO_SIZE } from '../../lib/videoUpload';
 import { getPartnerRequestItems, makeOffer, withdrawOffer, type PartnerRequestItem } from '../../lib/marketplace';
 import { catLabel, catEmoji } from '@/components/PackageBuilder';
@@ -1284,7 +1284,7 @@ function Dashboard({ lang, onLogout, onClose }: { lang: Language; onLogout: () =
                     <IconButton icon="log-out" onPress={() => {
                         Alert.alert(t.logout, t.logoutConfirmMsg, [
                             { text: t.logoutNo, style: 'cancel' },
-                            { text: t.logoutYes, style: 'destructive', onPress: async () => { await supabase.auth.signOut(); await signOutGoogle(); onLogout(); } },
+                            { text: t.logoutYes, style: 'destructive', onPress: async () => { await unregisterPushTokenForUser(); await supabase.auth.signOut(); await signOutGoogle(); onLogout(); } },
                         ]);
                     }} />
                     <IconButton icon="x" onPress={onClose} />

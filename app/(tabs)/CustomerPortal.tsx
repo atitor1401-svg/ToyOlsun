@@ -8,7 +8,7 @@ import * as Haptics from 'expo-haptics';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { metaEvents } from '@/lib/metaEvents';
 import { supabase } from '../../lib/supabase';
-import { registerForPushNotificationsAsync, sendLocalTestNotification, getNotificationPermissionStatus } from '../../lib/notifications';
+import { registerForPushNotificationsAsync, sendLocalTestNotification, getNotificationPermissionStatus, unregisterPushTokenForUser } from '../../lib/notifications';
 import { AdBanner } from '@/components/AdBanner';
 import { Button } from '@/components/ui/Button';
 import { IconButton } from '@/components/ui/IconButton';
@@ -539,7 +539,7 @@ function CustomerDashboard({ lang, onLogout, onClose }: { lang: Language; onLogo
     const handleLogoutPress = () => {
         Alert.alert(t.logoutConfirmTitle, t.logoutConfirmMsg, [
             { text: t.logoutNo, style: 'cancel' },
-            { text: t.logoutYes, style: 'destructive', onPress: async () => { await supabase.auth.signOut(); await signOutGoogle(); onLogout(); } },
+            { text: t.logoutYes, style: 'destructive', onPress: async () => { await unregisterPushTokenForUser(); await supabase.auth.signOut(); await signOutGoogle(); onLogout(); } },
         ]);
     };
 
