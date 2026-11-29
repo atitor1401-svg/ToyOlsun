@@ -1293,10 +1293,10 @@ function Dashboard({ lang, onLogout, onClose }: { lang: Language; onLogout: () =
 
             <View style={styles.dashTabRow}>
                 <TouchableOpacity style={[styles.dashTab, activeTab === 'services' && styles.dashTabActive]} onPress={() => setActiveTab('services')}>
-                    <Text style={[styles.dashTabText, activeTab === 'services' && styles.dashTabTextActive]}>{t.myServices}</Text>
+                    <Text style={[styles.dashTabText, activeTab === 'services' && styles.dashTabTextActive]} numberOfLines={1} adjustsFontSizeToFit maxFontSizeMultiplier={1.1}>{t.myServices}</Text>
                 </TouchableOpacity>
                 <TouchableOpacity style={[styles.dashTab, activeTab === 'orders' && styles.dashTabActive]} onPress={() => setActiveTab('orders')}>
-                    <Text style={[styles.dashTabText, activeTab === 'orders' && styles.dashTabTextActive]}>
+                    <Text style={[styles.dashTabText, activeTab === 'orders' && styles.dashTabTextActive]} numberOfLines={1} adjustsFontSizeToFit maxFontSizeMultiplier={1.1}>
                         {t.myOrders}
                     </Text>
                     {newOrdersCount > 0 && (
@@ -1306,7 +1306,7 @@ function Dashboard({ lang, onLogout, onClose }: { lang: Language; onLogout: () =
                     )}
                 </TouchableOpacity>
                 <TouchableOpacity style={[styles.dashTab, activeTab === 'requests' && styles.dashTabActive]} onPress={() => setActiveTab('requests')}>
-                    <Text style={[styles.dashTabText, activeTab === 'requests' && styles.dashTabTextActive]} maxFontSizeMultiplier={1.2} numberOfLines={1}>{pr.tab}</Text>
+                    <Text style={[styles.dashTabText, activeTab === 'requests' && styles.dashTabTextActive]} numberOfLines={1} adjustsFontSizeToFit maxFontSizeMultiplier={1.1}>{pr.tab}</Text>
                     {newReqCount > 0 && (
                         <View style={styles.badgeContainer}>
                             <Text style={styles.badgeText}>{newReqCount > 99 ? '99+' : newReqCount}</Text>
@@ -1314,7 +1314,7 @@ function Dashboard({ lang, onLogout, onClose }: { lang: Language; onLogout: () =
                     )}
                 </TouchableOpacity>
                 <TouchableOpacity style={[styles.dashTab, activeTab === 'messages' && styles.dashTabActive]} onPress={() => setActiveTab('messages')}>
-                    <Text style={[styles.dashTabText, activeTab === 'messages' && styles.dashTabTextActive]}>
+                    <Text style={[styles.dashTabText, activeTab === 'messages' && styles.dashTabTextActive]} numberOfLines={1} adjustsFontSizeToFit maxFontSizeMultiplier={1.1}>
                         {CHAT_TEXT[lang].messages}
                     </Text>
                     {unreadMessages > 0 && (
@@ -1654,12 +1654,12 @@ const styles = StyleSheet.create(premiumStyles(scaled({
     statusBadgeApproved: { backgroundColor: '#DCEEDC' },
     statusBadgeRejected: { backgroundColor: '#F5DCD9' },
     statusBadgeNew: { backgroundColor: '#D4AF37' },
-    dashTabRow: { flexDirection: 'row', paddingHorizontal: 16, paddingTop: 12, gap: 8 },
-    dashTab: { flex: 1, paddingVertical: 8, paddingHorizontal: 10, borderRadius: 10, backgroundColor: '#EFECE6', alignItems: 'center', flexDirection: 'row', justifyContent: 'center' },
+    dashTabRow: { flexDirection: 'row', paddingHorizontal: 12, paddingTop: 12, gap: 6 },
+    dashTab: { flex: 1, paddingVertical: 8, paddingHorizontal: 5, borderRadius: 10, backgroundColor: '#EFECE6', alignItems: 'center', flexDirection: 'row', justifyContent: 'center' },
     badgeContainer: { backgroundColor: '#E53E3E', borderRadius: 10, minWidth: 18, height: 18, paddingHorizontal: 4, marginLeft: 4, justifyContent: 'center', alignItems: 'center' },
     badgeText: { color: '#FFFFFF', fontSize: 10, fontWeight: 'bold', textAlign: 'center' },
     dashTabActive: { backgroundColor: '#2C2623' },
-    dashTabText: { fontSize: 12, fontWeight: '700', color: '#6A625C' },
+    dashTabText: { fontSize: 11, fontWeight: '700', color: '#6A625C' },
     dashTabTextActive: { color: '#D4AF37' },
     orderCard: { backgroundColor: '#FFF', borderRadius: 14, borderWidth: 1, borderColor: '#EFECE6', padding: 14, marginBottom: 14 },
     orderServiceTitle: { fontSize: 14, fontWeight: '700', color: '#2C2623', flex: 1, marginRight: 8 },
