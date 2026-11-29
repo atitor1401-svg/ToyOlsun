@@ -51,10 +51,15 @@ export async function uploadServiceVideo(serviceId: number, fileUri: string, opt
   // Compress to ~720p H.264 first (native lib; skipped when absent -> original).
   let srcUri = fileUri;
   let contentType = opts.contentType || (fileUri.toLowerCase().endsWith('.mov') ? 'video/quicktime' : 'video/mp4');
+  let base = 0; // progress offset: compression fills 0..0.5, upload fills base..1
   try {
     if (Compressor?.Video?.compress) {
-      const out = await Compressor.Video.compress(fileUri, { compressionMethod: 'manual', maxSize: 1280, bitrate: 2500000 });
-      if (out) { srcUri = out; contentType = 'video/mp4'; }
+      const out = await Compressor.Video.compress(
+        fileUri,
+        { compressionMethod: 'manual', maxSize: 1280, bitrate: 2500000 },
+        (p: number) => { opts.onProgress?.(Math.min(0.5, p * 0.5)); },
+      );
+      if (out) { srcUri = out; contentType = 'video/mp4'; base = 0.5; }
     }
   } catch (_e) { /* compression failed — upload original */ }
   const info = await FileSystem.getInfoAsync(srcUri);
@@ -74,7 +79,7 @@ export async function uploadServiceVideo(serviceId: number, fileUri: string, opt
     },
     (p) => {
       if (opts.onProgress && p.totalBytesExpectedToSend > 0) {
-        opts.onProgress(Math.min(1, p.totalBytesSent / p.totalBytesExpectedToSend));
+        opts.onProgress(Math.min(1, base + (1 - base) * (p.totalBytesSent / p.totalBytesExpectedToSend)));
       }
     },
   );

@@ -4,6 +4,9 @@ import { Feather } from '@expo/vector-icons';
 import { Colors, Radius, Spacing } from '@/constants/brand';
 
 import { premiumStyles } from '@/lib/typography';
+import Reanimated, { useSharedValue, useAnimatedStyle, withSpring } from 'react-native-reanimated';
+
+const AnimatedTouchable = Reanimated.createAnimatedComponent(TouchableOpacity);
 type Variant = 'primary' | 'gold' | 'secondary' | 'ghost' | 'danger';
 type Size = 'md' | 'sm';
 
@@ -37,11 +40,16 @@ export function Button({
 }: ButtonProps) {
     const v = VARIANT_STYLES[variant];
     const isDisabled = disabled || loading;
+    const scale = useSharedValue(1);
+    const pressStyle = useAnimatedStyle(() => ({ transform: [{ scale: scale.value }] }));
+    const { onPressIn, onPressOut, ...other } = rest;
 
     return (
-        <TouchableOpacity
-            activeOpacity={0.75}
+        <AnimatedTouchable
+            activeOpacity={0.85}
             disabled={isDisabled}
+            onPressIn={(e) => { scale.value = withSpring(0.95, { damping: 15, stiffness: 400 }); onPressIn?.(e); }}
+            onPressOut={(e) => { scale.value = withSpring(1, { damping: 14, stiffness: 320 }); onPressOut?.(e); }}
             style={[
                 styles.base,
                 size === 'sm' ? styles.sizeSm : styles.sizeMd,
@@ -49,8 +57,9 @@ export function Button({
                 fullWidth && styles.fullWidth,
                 isDisabled && styles.disabled,
                 style,
+                pressStyle,
             ]}
-            {...rest}
+            {...other}
         >
             {loading ? (
                 <ActivityIndicator color={v.text} size="small" />
@@ -62,7 +71,7 @@ export function Button({
                     </Text>
                 </View>
             )}
-        </TouchableOpacity>
+        </AnimatedTouchable>
     );
 }
 

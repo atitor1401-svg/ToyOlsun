@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import {
     StyleSheet, Text, View, TextInput, TouchableOpacity,
     ScrollView, Modal, Platform, ActivityIndicator,
-    KeyboardAvoidingView, Alert,
+    KeyboardAvoidingView, Alert, Linking,
 } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -21,6 +21,8 @@ import { useUnreadCount } from '@/lib/chat';
 import { MAX_REVIEW_PHOTOS, pickAndUploadReviewPhotos } from '@/lib/reviewPhotos';
 import { Image } from 'expo-image';
 import { Colors as Brand } from '@/constants/brand';
+import PackageBuilder, { catLabel, catEmoji } from '@/components/PackageBuilder';
+import { getMyRequests, acceptOffer, deleteRequest, type MyRequest } from '@/lib/marketplace';
 import type { Language } from './index';
 
 import { premiumStyles } from '@/lib/typography';
@@ -424,11 +426,36 @@ const DELETE_FAILED = {
     en: { title: 'Account not deleted', msg: 'Something went wrong. Check your connection and try again.' },
 } as const;
 
+const PK_T = {
+    az: { tab: 'Paketlərim', newBtn: '＋ Yeni paket yığ', empty: 'Hələ paket sorğun yoxdur', emptySub: 'Öz paketini yığ — uyğun partnyorlar sənə təklif göndərəcək.', waiting: 'Təklif gözlənilir…', offer: 'təklif', accepted: '✓ Qəbul edildi', accept: 'Qəbul et', max: 'maks.', del: 'Sorğunu sil', delC: 'Paket sorğusu silinsin?', cancel: 'Ləğv et', open: 'Açıq', closed: 'Bağlı' },
+    ru: { tab: 'Мои пакеты', newBtn: '＋ Собрать пакет', empty: 'Пока нет запросов', emptySub: 'Собери свой пакет — подходящие партнёры пришлют предложения.', waiting: 'Ожидание предложений…', offer: 'предл.', accepted: '✓ Принято', accept: 'Принять', max: 'макс.', del: 'Удалить запрос', delC: 'Удалить запрос?', cancel: 'Отмена', open: 'Открыт', closed: 'Закрыт' },
+    en: { tab: 'My packages', newBtn: '＋ Build a package', empty: 'No requests yet', emptySub: 'Build your package — matching partners will send offers.', waiting: 'Waiting for offers…', offer: 'offers', accepted: '✓ Accepted', accept: 'Accept', max: 'max', del: 'Delete request', delC: 'Delete this request?', cancel: 'Cancel', open: 'Open', closed: 'Closed' },
+};
+
 function CustomerDashboard({ lang, onLogout, onClose }: { lang: Language; onLogout: () => void; onClose: () => void }) {
     const t = CUSTOMER_TEXT[lang];
     const [userId, setUserId] = useState<string | null>(null);
     useEffect(() => { supabase.auth.getUser().then(({ data }) => setUserId(data?.user?.id ?? null)); }, []);
-    const [tab, setTab] = useState<'orders' | 'messages'>('orders');
+    const [tab, setTab] = useState<'orders' | 'messages' | 'requests'>('requests');
+    const [showBuilder, setShowBuilder] = useState(false);
+    const [myRequests, setMyRequests] = useState<MyRequest[]>([]);
+    const [reqLoading, setReqLoading] = useState(false);
+    const loadRequests = useCallback(() => {
+        setReqLoading(true);
+        getMyRequests().then(setMyRequests).catch(() => {}).finally(() => setReqLoading(false));
+    }, []);
+    useEffect(() => { if (tab === 'requests') loadRequests(); }, [tab, loadRequests]);
+    const pk = PK_T[lang];
+    const onAcceptOffer = (o: MyRequest['offers'][number]) => {
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        acceptOffer(o).then(loadRequests).catch(() => {});
+    };
+    const onDeleteRequest = (id: number) => {
+        Alert.alert(pk.delC, '', [
+            { text: pk.cancel, style: 'cancel' },
+            { text: pk.del, style: 'destructive', onPress: () => deleteRequest(id).then(loadRequests).catch(() => {}) },
+        ]);
+    };
     const unreadMessages = useUnreadCount('customer', userId);
     const [orders, setOrders] = useState<CustomerOrder[]>([]);
     const [loading, setLoading] = useState(true);
@@ -519,7 +546,7 @@ function CustomerDashboard({ lang, onLogout, onClose }: { lang: Language; onLogo
     return (
         <View style={{ flex: 1 }}>
             <View style={styles.dashHeader}>
-                <Text style={styles.dashTitle}>{tab === 'orders' ? t.myOrders : CHAT_TEXT[lang].messages}</Text>
+                <Text style={styles.dashTitle}>{tab === 'orders' ? t.myOrders : tab === 'requests' ? pk.tab : CHAT_TEXT[lang].messages}</Text>
                 <View style={{ flexDirection: 'row', gap: 10 }}>
                     <IconButton icon="settings" onPress={() => setShowSettings(true)} />
                     <IconButton icon="log-out" onPress={handleLogoutPress} />
@@ -528,6 +555,9 @@ function CustomerDashboard({ lang, onLogout, onClose }: { lang: Language; onLogo
             </View>
 
             <View style={styles.dashTabRow}>
+                <TouchableOpacity style={[styles.dashTab, tab === 'requests' && styles.dashTabActive]} onPress={() => setTab('requests')}>
+                    <Text style={[styles.dashTabText, tab === 'requests' && styles.dashTabTextActive]}>{pk.tab}</Text>
+                </TouchableOpacity>
                 <TouchableOpacity style={[styles.dashTab, tab === 'orders' && styles.dashTabActive]} onPress={() => setTab('orders')}>
                     <Text style={[styles.dashTabText, tab === 'orders' && styles.dashTabTextActive]}>{t.myOrders}</Text>
                 </TouchableOpacity>
@@ -544,6 +574,74 @@ function CustomerDashboard({ lang, onLogout, onClose }: { lang: Language; onLogo
             {tab === 'messages' ? (
                 <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 40 }} showsVerticalScrollIndicator={false}>
                     {userId ? <ConversationList role="customer" userId={userId} lang={lang} showTitle={false} /> : <ActivityIndicator color="#D4AF37" style={{ marginTop: 30 }} />}
+                </ScrollView>
+            ) : tab === 'requests' ? (
+                <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 40 }} showsVerticalScrollIndicator={false}>
+                    <Button label={pk.newBtn} variant="gold" fullWidth onPress={() => setShowBuilder(true)} style={{ marginBottom: 16 }} />
+                    {reqLoading ? (
+                        <ActivityIndicator color="#D4AF37" style={{ marginTop: 20 }} />
+                    ) : myRequests.length === 0 ? (
+                        <View style={styles.emptyBox}>
+                            <Text style={styles.emptyTitle}>{pk.empty}</Text>
+                            <Text style={styles.emptySub}>{pk.emptySub}</Text>
+                        </View>
+                    ) : (
+                        myRequests.map((req) => (
+                            <View key={req.id} style={styles.orderCard}>
+                                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+                                    <Text style={styles.orderTitle}>📦 {req.event_date ? req.event_date.split('-').reverse().join('.') : '—'}</Text>
+                                    <View style={[styles.statusBadge, req.status === 'open' ? styles.statusBadgeNew : styles.statusBadgeApproved]}>
+                                        <Text style={styles.statusBadgeText}>{req.status === 'open' ? pk.open : pk.closed}</Text>
+                                    </View>
+                                </View>
+                                {req.items.map((it) => {
+                                    const offers = req.offers.filter((o) => o.item_id === it.id && o.status !== 'declined');
+                                    const accepted = offers.find((o) => o.status === 'accepted');
+                                    return (
+                                        <View key={it.id} style={styles.reqItem}>
+                                            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                                                <Text style={{ fontSize: 16, width: 26 }}>{catEmoji(it.category)}</Text>
+                                                <Text style={styles.reqItemLabel}>{catLabel(it.category, lang)}</Text>
+                                                <Text style={styles.reqItemMax}>{pk.max} {it.max_price} AZN</Text>
+                                            </View>
+                                            {offers.length === 0 ? (
+                                                <Text style={styles.reqWaiting}>{pk.waiting}</Text>
+                                            ) : (
+                                                offers.map((o) => (
+                                                    <View key={o.id} style={[styles.offerRow, o.status === 'accepted' && styles.offerRowAccepted]}>
+                                                        {o.service?.img ? <Image source={{ uri: o.service.img }} style={styles.offerThumb} contentFit="cover" /> : <View style={[styles.offerThumb, { backgroundColor: '#EFECE6' }]} />}
+                                                        <View style={{ flex: 1 }}>
+                                                            <Text style={styles.offerName} numberOfLines={1}>{o.service?.title || '—'}</Text>
+                                                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 1 }}>
+                                                                <Text style={styles.offerPrice}>{o.price} AZN</Text>
+                                                                {!!o.service?.rating && <Text style={styles.offerRating}>★ {o.service.rating}</Text>}
+                                                            </View>
+                                                            {!!o.message && <Text style={styles.offerMsg} numberOfLines={2}>{o.message}</Text>}
+                                                            {o.status === 'accepted' && !!o.service?.phone && (
+                                                                <TouchableOpacity onPress={() => Linking.openURL(`tel:${o.service!.phone}`)} style={{ marginTop: 4 }}>
+                                                                    <Text style={styles.offerCall}>📞 {o.service.phone}</Text>
+                                                                </TouchableOpacity>
+                                                            )}
+                                                        </View>
+                                                        {o.status === 'accepted' ? (
+                                                            <Text style={styles.offerAccepted}>{pk.accepted}</Text>
+                                                        ) : !accepted ? (
+                                                            <TouchableOpacity style={styles.offerAcceptBtn} onPress={() => onAcceptOffer(o)}>
+                                                                <Text style={styles.offerAcceptText}>{pk.accept}</Text>
+                                                            </TouchableOpacity>
+                                                        ) : null}
+                                                    </View>
+                                                ))
+                                            )}
+                                        </View>
+                                    );
+                                })}
+                                <TouchableOpacity onPress={() => onDeleteRequest(req.id)} style={{ marginTop: 10, alignSelf: 'flex-start' }}>
+                                    <Text style={{ color: Brand.danger, fontWeight: '700', fontSize: 13 }}>{pk.del}</Text>
+                                </TouchableOpacity>
+                            </View>
+                        ))
+                    )}
                 </ScrollView>
             ) : (
             <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 40 }} showsVerticalScrollIndicator={false}>
@@ -583,6 +681,8 @@ function CustomerDashboard({ lang, onLogout, onClose }: { lang: Language; onLogo
                 )}
             </ScrollView>
             )}
+
+            <PackageBuilder visible={showBuilder} onClose={() => setShowBuilder(false)} lang={lang} onCreated={loadRequests} />
 
             <Modal visible={!!cancelTarget} transparent animationType="fade" onRequestClose={() => setCancelTarget(null)}>
                 <View style={styles.modalOverlay}>
@@ -921,6 +1021,21 @@ const styles = StyleSheet.create(premiumStyles(scaled({
     rootCloseBtn: { position: 'absolute', top: Platform.OS === 'ios' ? 54 : 24, right: 16, zIndex: 10, width: 34, height: 34, borderRadius: 17, backgroundColor: '#EFECE6', justifyContent: 'center', alignItems: 'center' },
     rootCloseBtnText: { fontSize: 16, color: '#8A7E75' },
     orderCard: { backgroundColor: '#FFF', borderRadius: 14, borderWidth: 1, borderColor: '#EFECE6', padding: 14, marginBottom: 14 },
+    reqItem: { backgroundColor: '#FAF8F5', borderRadius: 12, padding: 10, marginBottom: 8 },
+    reqItemLabel: { flex: 1, fontSize: 14, fontWeight: '700', color: '#2C2623' },
+    reqItemMax: { fontSize: 12, fontWeight: '700', color: '#8A7E75' },
+    reqWaiting: { fontSize: 12.5, color: '#A0968E', fontStyle: 'italic', marginTop: 6, marginLeft: 26 },
+    offerRow: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#FFF', borderRadius: 10, paddingHorizontal: 10, paddingVertical: 8, marginTop: 6, marginLeft: 26, borderWidth: 1, borderColor: '#EFECE6' },
+    offerRowAccepted: { borderColor: '#2F7D5C', backgroundColor: '#F2FAF5' },
+    offerPrice: { fontSize: 15, fontWeight: '800', color: '#2C2623' },
+    offerMsg: { flex: 1, fontSize: 12, color: '#6A625C' },
+    offerAccepted: { fontSize: 12.5, fontWeight: '800', color: '#2F7D5C' },
+    offerAcceptBtn: { backgroundColor: '#2C2623', borderRadius: 8, paddingHorizontal: 12, paddingVertical: 6 },
+    offerAcceptText: { color: '#FFF', fontSize: 12.5, fontWeight: '700' },
+    offerThumb: { width: 44, height: 44, borderRadius: 9 },
+    offerName: { fontSize: 13.5, fontWeight: '800', color: '#2C2623' },
+    offerRating: { fontSize: 12, fontWeight: '700', color: '#D4AF37' },
+    offerCall: { fontSize: 13, fontWeight: '800', color: '#2F7D5C' },
     orderTitle: { fontSize: 14, fontWeight: '700', color: '#2C2623', flex: 1, marginRight: 8 },
     orderDetail: { fontSize: 12, color: '#8A7E75' },
     orderDetailRow: { flexDirection: 'row', alignItems: 'center', marginTop: 6 },

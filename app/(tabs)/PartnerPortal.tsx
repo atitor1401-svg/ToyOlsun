@@ -14,6 +14,8 @@ import { decode } from 'base64-arraybuffer';
 import { supabase } from '../../lib/supabase';
 import { registerForPushNotificationsAsync, sendLocalTestNotification, getNotificationPermissionStatus } from '../../lib/notifications';
 import { uploadServiceVideo, deleteServiceVideo, getServiceVideos, localVideoThumb, MAX_VIDEO_SIZE } from '../../lib/videoUpload';
+import { getPartnerRequestItems, makeOffer, withdrawOffer, type PartnerRequestItem } from '../../lib/marketplace';
+import { catLabel, catEmoji } from '@/components/PackageBuilder';
 import { AdBanner } from '@/components/AdBanner';
 import { Button } from '@/components/ui/Button';
 import { IconButton } from '@/components/ui/IconButton';
@@ -684,7 +686,7 @@ function ServiceForm({
     const [images, setImages] = useState<string[]>(initial?.images || []);
     const [videoUris, setVideoUris] = useState<{ uri: string; thumb?: string }[]>([]); // newly picked local videos (not yet uploaded)
     const [existingVideos, setExistingVideos] = useState<{ id: string; status: string; thumbnail_url?: string }[]>([]);
-    const [videoProgress, setVideoProgress] = useState<number | null>(null);
+    const [uploadProgress, setUploadProgress] = useState<Record<string, number>>({}); // per-video upload fraction (keyed by uri)
     const MAX_VIDEOS = 3;
     const videoCount = videoUris.length + existingVideos.length;
     useEffect(() => {
@@ -739,6 +741,13 @@ function ServiceForm({
             Alert.alert(
                 lang === 'ru' ? 'Видео слишком большое' : lang === 'en' ? 'Video too large' : 'Video çox böyükdür',
                 lang === 'ru' ? 'Максимум 60 МБ. Выберите видео покороче.' : lang === 'en' ? 'Max 60 MB. Pick a shorter video.' : 'Maksimum 60 MB. Daha qısa video seçin.',
+            );
+            return;
+        }
+        if (asset.duration && asset.duration > 61000) { // expo-image-picker reports ms; allow 1s slack
+            Alert.alert(
+                lang === 'ru' ? 'Видео слишком длинное' : lang === 'en' ? 'Video too long' : 'Video çox uzundur',
+                lang === 'ru' ? 'Максимум 1 минута. Выберите видео покороче.' : lang === 'en' ? 'Max 1 minute. Pick a shorter video.' : 'Maksimum 1 dəqiqə. Daha qısa video seçin.',
             );
             return;
         }
@@ -854,8 +863,8 @@ function ServiceForm({
             if (videoUris.length && serviceId) {
                 for (const vu of videoUris) {
                     try {
-                        setVideoProgress(0);
-                        await uploadServiceVideo(serviceId, vu.uri, { onProgress: setVideoProgress });
+                        setUploadProgress((p) => ({ ...p, [vu.uri]: 0 }));
+                        await uploadServiceVideo(serviceId, vu.uri, { onProgress: (f) => setUploadProgress((p) => ({ ...p, [vu.uri]: f })) });
                     } catch (ve) {
                         console.error('Video upload error:', ve);
                         Alert.alert(
@@ -865,7 +874,7 @@ function ServiceForm({
                     }
                 }
                 setVideoUris([]);
-                setVideoProgress(null);
+                setUploadProgress({});
             }
             Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
             onSaved();
@@ -985,9 +994,11 @@ function ServiceForm({
                                     <Feather name="play" size={16} color="#fff" style={{ marginLeft: 2 }} />
                                 </View>
                             </View>
-                            {videoProgress !== null ? (
-                                <View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(0,0,0,0.45)', borderRadius: 12 }}>
-                                    <Text style={{ color: '#fff', fontWeight: '700' }}>{Math.round(videoProgress * 100)}%</Text>
+                            {uploadProgress[vu.uri] !== undefined ? (
+                                <View style={{ position: 'absolute', left: 8, right: 8, bottom: 8, backgroundColor: 'rgba(0,0,0,0.25)', borderRadius: 12, padding: 6, justifyContent: 'flex-end' }} pointerEvents="none">
+                                    <View style={{ height: 4, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.35)', overflow: 'hidden' }}>
+                                        <View style={{ height: 4, borderRadius: 2, backgroundColor: '#fff', width: `${Math.max(4, Math.round(uploadProgress[vu.uri] * 100))}%` }} />
+                                    </View>
                                 </View>
                             ) : (
                                 <IconButton icon="x" size={22} variant="dark" onPress={() => setVideoUris((prev) => prev.filter((u) => u.uri !== vu.uri))} style={styles.partnerImageRemoveBtn} />
@@ -1041,10 +1052,41 @@ const DELETE_FAILED = {
     en: { title: 'Account not deleted', msg: 'Something went wrong. Check your connection and try again.' },
 } as const;
 
+const PR_T = {
+    az: { tab: 'Sorğular', empty: 'Hələ uyğun sorğu yoxdur', emptySub: 'Müştərilər paket sorğusu göndərəndə burada görünəcək.', max: 'Müştərinin maksimumu', makeOffer: 'Təklif ver', yourOffer: 'Sənin təklifin', edit: 'Dəyiş', withdraw: 'Geri çək', offered: 'Göndərildi', accepted: '✓ Qəbul edildi', declined: 'Rədd edildi', title: 'Təklif ver', price: 'Qiymətin (AZN)', msg: 'Qeyd (istəyə bağlı)', send: 'Göndər', cancel: 'Ləğv et' },
+    ru: { tab: 'Запросы', empty: 'Пока нет подходящих запросов', emptySub: 'Когда клиенты отправят запрос пакета, он появится здесь.', max: 'Максимум клиента', makeOffer: 'Предложить', yourOffer: 'Ваше предложение', edit: 'Изменить', withdraw: 'Отозвать', offered: 'Отправлено', accepted: '✓ Принято', declined: 'Отклонено', title: 'Сделать предложение', price: 'Ваша цена (AZN)', msg: 'Заметка (необязательно)', send: 'Отправить', cancel: 'Отмена' },
+    en: { tab: 'Requests', empty: 'No matching requests yet', emptySub: 'When customers send a package request, it will appear here.', max: 'Customer max', makeOffer: 'Make offer', yourOffer: 'Your offer', edit: 'Edit', withdraw: 'Withdraw', offered: 'Sent', accepted: '✓ Accepted', declined: 'Declined', title: 'Make an offer', price: 'Your price (AZN)', msg: 'Note (optional)', send: 'Send', cancel: 'Cancel' },
+};
+
 function Dashboard({ lang, onLogout, onClose }: { lang: Language; onLogout: () => void; onClose: () => void }) {
     const insets = useSafeAreaInsets();
     const t = PORTAL_TEXT[lang];
-    const [activeTab, setActiveTab] = useState<'services' | 'orders' | 'messages'>('services');
+    const [activeTab, setActiveTab] = useState<'services' | 'orders' | 'messages' | 'requests'>('services');
+    const [reqItems, setReqItems] = useState<PartnerRequestItem[]>([]);
+    const [reqLoading, setReqLoading] = useState(false);
+    const [offerTarget, setOfferTarget] = useState<PartnerRequestItem | null>(null);
+    const [offerPrice, setOfferPrice] = useState('');
+    const [offerMsg, setOfferMsg] = useState('');
+    const [offerSaving, setOfferSaving] = useState(false);
+    const loadReqItems = useCallback(() => {
+        setReqLoading(true);
+        getPartnerRequestItems().then(setReqItems).catch(() => {}).finally(() => setReqLoading(false));
+    }, []);
+    useEffect(() => { loadReqItems(); }, [loadReqItems]);
+    const pr = PR_T[lang];
+    const newReqCount = reqItems.filter((it) => !it.myOffer).length;
+    const submitOffer = async () => {
+        if (!offerTarget?.myService) return;
+        const price = parseInt(offerPrice, 10) || 0;
+        if (price <= 0 || price > offerTarget.max_price) { Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning); return; }
+        setOfferSaving(true);
+        try {
+            await makeOffer({ item_id: offerTarget.id, request_id: offerTarget.request_id, service_id: offerTarget.myService.id, price, message: offerMsg.trim() || undefined });
+            Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+            setOfferTarget(null); setOfferPrice(''); setOfferMsg('');
+            loadReqItems();
+        } catch (_e) { Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error); } finally { setOfferSaving(false); }
+    };
     const [userId, setUserId] = useState<string | null>(null);
     useEffect(() => { supabase.auth.getUser().then(({ data }) => setUserId(data?.user?.id ?? null)); }, []);
     const unreadMessages = useUnreadCount('partner', userId);
@@ -1214,7 +1256,7 @@ function Dashboard({ lang, onLogout, onClose }: { lang: Language; onLogout: () =
     return (
         <View style={{ flex: 1 }}>
             <View style={[styles.dashHeader, Platform.OS === 'android' && { paddingTop: insets.top + 12 }]}>
-                <Text style={styles.dashTitle}>{activeTab === 'services' ? t.myServices : activeTab === 'orders' ? t.myOrders : CHAT_TEXT[lang].messages}</Text>
+                <Text style={styles.dashTitle}>{activeTab === 'services' ? t.myServices : activeTab === 'orders' ? t.myOrders : activeTab === 'requests' ? pr.tab : CHAT_TEXT[lang].messages}</Text>
                 <View style={{ flexDirection: 'row', gap: 10 }}>
                     <IconButton icon="settings" onPress={() => setShowAccountSettings(true)} />
                     <IconButton icon="log-out" onPress={() => {
@@ -1238,6 +1280,14 @@ function Dashboard({ lang, onLogout, onClose }: { lang: Language; onLogout: () =
                     {newOrdersCount > 0 && (
                         <View style={styles.badgeContainer}>
                             <Text style={styles.badgeText}>{newOrdersCount}</Text>
+                        </View>
+                    )}
+                </TouchableOpacity>
+                <TouchableOpacity style={[styles.dashTab, activeTab === 'requests' && styles.dashTabActive]} onPress={() => setActiveTab('requests')}>
+                    <Text style={[styles.dashTabText, activeTab === 'requests' && styles.dashTabTextActive]}>{pr.tab}</Text>
+                    {newReqCount > 0 && (
+                        <View style={styles.badgeContainer}>
+                            <Text style={styles.badgeText}>{newReqCount > 99 ? '99+' : newReqCount}</Text>
                         </View>
                     )}
                 </TouchableOpacity>
@@ -1309,6 +1359,53 @@ function Dashboard({ lang, onLogout, onClose }: { lang: Language; onLogout: () =
                 <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 100 }} showsVerticalScrollIndicator={false}>
                     {userId ? <ConversationList role="partner" userId={userId} lang={lang} showTitle={false} /> : <ActivityIndicator color="#D4AF37" style={{ marginTop: 30 }} />}
                 </ScrollView>
+            ) : activeTab === 'requests' ? (
+                <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 100 }} showsVerticalScrollIndicator={false}>
+                    {reqLoading ? (
+                        <ActivityIndicator color="#D4AF37" style={{ marginTop: 30 }} />
+                    ) : reqItems.length === 0 ? (
+                        <View style={styles.emptyBox}>
+                            <Text style={styles.emptyTitle}>{pr.empty}</Text>
+                            <Text style={styles.emptySub}>{pr.emptySub}</Text>
+                        </View>
+                    ) : (
+                        reqItems.map((it) => (
+                            <View key={it.id} style={styles.orderCard}>
+                                <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 6 }}>
+                                    <Text style={{ fontSize: 20, marginRight: 8 }}>{catEmoji(it.category)}</Text>
+                                    <Text style={styles.orderServiceTitle}>{catLabel(it.category, lang)}</Text>
+                                </View>
+                                {!!it.request.customer_name && (
+                                    <View style={styles.orderDetailRow}>
+                                        <Feather name="user" size={12} color={Brand.textMuted} style={styles.orderDetailIcon} />
+                                        <Text style={styles.orderDetail}>{it.request.customer_name}</Text>
+                                    </View>
+                                )}
+                                <View style={styles.orderDetailRow}>
+                                    <Feather name="calendar" size={12} color={Brand.textMuted} style={styles.orderDetailIcon} />
+                                    <Text style={styles.orderDetail}>{it.request.event_date ? it.request.event_date.split('-').reverse().join('.') : '—'}</Text>
+                                </View>
+                                {!!it.request.note && <Text style={styles.orderDetail}>“{it.request.note}”</Text>}
+                                <Text style={styles.orderPrice}>{pr.max}: {it.max_price} AZN</Text>
+                                {it.myOffer ? (
+                                    <View style={{ marginTop: 10 }}>
+                                        <View style={[styles.statusBadge, { alignSelf: 'flex-start' }, it.myOffer.status === 'accepted' ? styles.statusBadgeApproved : it.myOffer.status === 'declined' ? styles.statusBadgeRejected : styles.statusBadgeNew]}>
+                                            <Text style={styles.statusBadgeText}>{it.myOffer.status === 'accepted' ? pr.accepted : it.myOffer.status === 'declined' ? pr.declined : pr.offered} · {it.myOffer.price} AZN</Text>
+                                        </View>
+                                        {it.myOffer.status !== 'accepted' && (
+                                            <View style={{ flexDirection: 'row', gap: 10, marginTop: 8 }}>
+                                                <Button label={pr.edit} variant="secondary" size="sm" onPress={() => { setOfferTarget(it); setOfferPrice(String(it.myOffer!.price)); setOfferMsg(it.myOffer!.message || ''); }} />
+                                                <Button label={pr.withdraw} variant="danger" size="sm" onPress={() => withdrawOffer(it.myOffer!.id).then(loadReqItems).catch(() => {})} />
+                                            </View>
+                                        )}
+                                    </View>
+                                ) : (
+                                    <Button label={pr.makeOffer} variant="gold" size="sm" fullWidth onPress={() => { setOfferTarget(it); setOfferPrice(''); setOfferMsg(''); }} style={{ marginTop: 10 }} />
+                                )}
+                            </View>
+                        ))
+                    )}
+                </ScrollView>
             ) : (
                 <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 100 }} showsVerticalScrollIndicator={false}>
                     {ordersLoading ? (
@@ -1365,6 +1462,23 @@ function Dashboard({ lang, onLogout, onClose }: { lang: Language; onLogout: () =
                     style={[styles.fabAddBtn, Platform.OS === 'android' && { bottom: insets.bottom + 20 }]}
                 />
             )}
+
+            <Modal visible={!!offerTarget} transparent animationType="fade" onRequestClose={() => setOfferTarget(null)}>
+                <View style={styles.modalOverlayCenter}>
+                    <View style={styles.confirmBox}>
+                        <Text style={styles.confirmTitle}>{pr.title}</Text>
+                        {offerTarget && (
+                            <Text style={styles.confirmMsg}>{catEmoji(offerTarget.category)} {catLabel(offerTarget.category, lang)} · {pr.max}: {offerTarget.max_price} AZN</Text>
+                        )}
+                        <TextInput style={styles.partnerInput} keyboardType="number-pad" placeholder={pr.price} placeholderTextColor="#A0968E" value={offerPrice} onChangeText={(v) => setOfferPrice(v.replace(/[^0-9]/g, ''))} maxLength={7} />
+                        <TextInput style={[styles.partnerInput, { minHeight: 64, textAlignVertical: 'top' }]} placeholder={pr.msg} placeholderTextColor="#A0968E" value={offerMsg} onChangeText={setOfferMsg} multiline maxLength={200} />
+                        <View style={{ flexDirection: 'row', gap: 10, marginTop: 12 }}>
+                            <Button label={pr.cancel} variant="secondary" onPress={() => setOfferTarget(null)} style={{ flex: 1 }} />
+                            <Button label={pr.send} variant="gold" loading={offerSaving} onPress={submitOffer} style={{ flex: 1 }} />
+                        </View>
+                    </View>
+                </View>
+            </Modal>
 
             <Modal visible={!!deleteTarget} transparent animationType="fade" onRequestClose={() => setDeleteTarget(null)}>
                 <View style={styles.modalOverlayCenter}>

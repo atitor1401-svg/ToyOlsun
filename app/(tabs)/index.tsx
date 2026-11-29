@@ -10,7 +10,7 @@ import * as ExpoLinking from 'expo-linking';
 import { supabase } from '../../lib/supabase';
 import { registerPushTokenForUser } from '../../lib/notifications';
 import { sendOrderToTelegram, flushPendingOrderTelegrams } from '../../lib/orderTelegram';
-import { useWindowDimensions, ActivityIndicator } from 'react-native';
+import { useWindowDimensions, ActivityIndicator, RefreshControl, Dimensions } from 'react-native';
 import { useSafeAreaInsets, SafeAreaView } from 'react-native-safe-area-context';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -38,6 +38,8 @@ import ChecklistModal from '@/components/planner/ChecklistModal';
 import VideoHero from '@/components/VideoHero';
 import MediaGrid from '@/components/MediaGrid';
 import VideoPlayer from '@/components/VideoPlayer';
+import Reanimated, { FadeInDown, FadeInRight } from 'react-native-reanimated';
+import SkeletonCard from '@/components/SkeletonCard';
 import { getServiceVideo, getPlaybackUrl } from '@/lib/videoUpload';
 import AvailabilityView from '@/components/calendar/AvailabilityView';
 import { useCalendarLocale } from '@/components/calendar/calendarLocale';
@@ -576,6 +578,14 @@ export default function LuxuryApp() {
     const [reviewSummaries, setReviewSummaries] = useState<Record<string, ReviewSummary>>({});
     const [loadingServices, setLoadingServices] = useState<boolean>(true);
     const [loadError, setLoadError] = useState<boolean>(false);
+    const [refreshing, setRefreshing] = useState<boolean>(false);
+    const onRefresh = useCallback(() => {
+        setRefreshing(true);
+        supabase.from('service').select('*').eq('status', 'approved').then(({ data, error }) => {
+            if (data && !error) { setServices(data as ServiceItem[]); setLoadError(false); }
+            setRefreshing(false);
+        });
+    }, []);
     const [selectedEventType, setSelectedEventType] = useState<EventType | null>(null);
     const [activeTab, setActiveTab] = useState<'catalog' | 'cart' | 'concierge'>('catalog');
     const [selectedCat, setSelectedCat] = useState<CategoryFilter>('all');
@@ -630,19 +640,34 @@ export default function LuxuryApp() {
     const [customerLoggedIn, setCustomerLoggedIn] = useState<boolean>(false);
 
     const translateY = React.useRef(new Animated.Value(0)).current;
+    const backdrop = React.useRef(new Animated.Value(0)).current; // 0..0.55 dim behind the sheet
+    const detailScrollY = React.useRef(0); // live scroll offset of the detail sheet's ScrollView
     const panResponder = React.useRef(
         PanResponder.create({
             onStartShouldSetPanResponder: () => false,
-            onMoveShouldSetPanResponder: (_, g) => g.dy > 10 && Math.abs(g.dy) > Math.abs(g.dx),
-            onPanResponderMove: (_, g) => { if (g.dy > 0) translateY.setValue(g.dy); },
+            // Only grab the swipe-to-close gesture when the content is scrolled to
+            // the top; otherwise a downward drag scrolls the content as usual.
+            onMoveShouldSetPanResponder: (_, g) => detailScrollY.current <= 0 && g.dy > 10 && Math.abs(g.dy) > Math.abs(g.dx),
+            onPanResponderMove: (_, g) => {
+                if (g.dy > 0) {
+                    translateY.setValue(g.dy);
+                    const h = Dimensions.get('window').height;
+                    backdrop.setValue(Math.max(0, 0.55 * (1 - g.dy / h)));
+                }
+            },
             onPanResponderRelease: (_, g) => {
+                const h = Dimensions.get('window').height;
                 if (g.dy > 120) {
-                    Animated.timing(translateY, { toValue: 800, duration: 250, useNativeDriver: true }).start(() => {
-                        setDetailModalVisible(false);
-                        translateY.setValue(0);
-                    });
+                    // Slide the sheet fully out, then unmount — one animation, no jump-back.
+                    Animated.parallel([
+                        Animated.timing(translateY, { toValue: h, duration: 220, useNativeDriver: true }),
+                        Animated.timing(backdrop, { toValue: 0, duration: 220, useNativeDriver: true }),
+                    ]).start(({ finished }) => { if (finished) setDetailModalVisible(false); });
                 } else {
-                    Animated.spring(translateY, { toValue: 0, useNativeDriver: true }).start();
+                    Animated.parallel([
+                        Animated.spring(translateY, { toValue: 0, useNativeDriver: true, overshootClamping: true }),
+                        Animated.timing(backdrop, { toValue: 0.55, duration: 160, useNativeDriver: true }),
+                    ]).start();
                 }
             },
         })
@@ -994,9 +1019,30 @@ const sendToTelegram = async (promo: PromoState | null, items: ServiceItem[]): P
                 .catch(() => {});
         });
         setSelectedItem(item);
-        translateY.setValue(0);
+        detailScrollY.current = 0;
+        translateY.setValue(Dimensions.get('window').height); // start off-screen, slide up via the effect
+        backdrop.setValue(0);
         setDetailModalVisible(true);
     };
+
+    // Close the detail sheet with a single slide-down, then unmount (no bounce/flash).
+    const closeDetail = useCallback(() => {
+        const h = Dimensions.get('window').height;
+        Animated.parallel([
+            Animated.timing(translateY, { toValue: h, duration: 240, useNativeDriver: true }),
+            Animated.timing(backdrop, { toValue: 0, duration: 240, useNativeDriver: true }),
+        ]).start(({ finished }) => { if (finished) setDetailModalVisible(false); });
+    }, [translateY, backdrop]);
+
+    // Slide the sheet up once it has mounted (animationType is "none").
+    useEffect(() => {
+        if (detailModalVisible) {
+            Animated.parallel([
+                Animated.spring(translateY, { toValue: 0, useNativeDriver: true, overshootClamping: true, stiffness: 240, damping: 30, mass: 1 }),
+                Animated.timing(backdrop, { toValue: 0.55, duration: 220, useNativeDriver: true }),
+            ]).start();
+        }
+    }, [detailModalVisible, translateY, backdrop]);
 
     // "Message the partner": needs a customer account; opens (or reuses) the chat.
     const openChat = async (item: ServiceItem) => {
@@ -1285,7 +1331,7 @@ const sendToTelegram = async (promo: PromoState | null, items: ServiceItem[]): P
             </View>
 
             {activeTab === 'catalog' && (
-                <ScrollView style={styles.scrollArea} contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false} onScroll={handleCatalogScroll} scrollEventThrottle={100}>
+                <ScrollView style={styles.scrollArea} contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false} onScroll={handleCatalogScroll} scrollEventThrottle={100} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={Brand.gold} colors={[Brand.gold]} />}>
                     <View style={styles.configCard}>
                         <Text style={styles.configHeader}>{t.paramsTitle}</Text>
                         <View style={styles.configRow}>
@@ -1341,10 +1387,12 @@ const sendToTelegram = async (promo: PromoState | null, items: ServiceItem[]): P
                             <Feather name="calendar" size={13} color={freeOnDateOnly ? Brand.white : Brand.gold} />
                             <Text style={[styles.chipText, freeOnDateOnly && styles.activeChipText]} allowFontScaling={false} maxFontSizeMultiplier={1}>{growthText.freeOnDate}</Text>
                         </TouchableOpacity>
-                        {[{ id: 'all', name: t.catAll }, { id: 'venues', name: t.catVenues }, { id: 'artists', name: t.catArtists }, { id: 'dj', name: t.catDj }, { id: 'media', name: t.catMedia }, { id: 'cars', name: t.catCars }, { id: 'wedding_dress', name: t.catWeddingDress }, { id: 'flowers', name: t.catFlowers }, { id: 'decor', name: t.catDecor }, { id: 'tourism', name: t.catTourism }].map(f => (
-                            <TouchableOpacity key={f.id} style={[styles.chip, !showFavorites && selectedCat === f.id && styles.activeChip]} onPress={() => { Haptics.selectionAsync(); setShowFavorites(false); setSelectedCat(f.id as CategoryFilter); }}>
+                        {[{ id: 'all', name: t.catAll }, { id: 'venues', name: t.catVenues }, { id: 'artists', name: t.catArtists }, { id: 'dj', name: t.catDj }, { id: 'media', name: t.catMedia }, { id: 'cars', name: t.catCars }, { id: 'wedding_dress', name: t.catWeddingDress }, { id: 'flowers', name: t.catFlowers }, { id: 'decor', name: t.catDecor }, { id: 'tourism', name: t.catTourism }].map((f, ci) => (
+                            <Reanimated.View key={f.id} entering={FadeInRight.duration(300).delay(ci * 35)}>
+                            <TouchableOpacity style={[styles.chip, !showFavorites && selectedCat === f.id && styles.activeChip]} onPress={() => { Haptics.selectionAsync(); setShowFavorites(false); setSelectedCat(f.id as CategoryFilter); }}>
                                 <Text style={[styles.chipText, !showFavorites && selectedCat === f.id && styles.activeChipText]} allowFontScaling={false} maxFontSizeMultiplier={1}>{f.name}</Text>
                             </TouchableOpacity>
+                            </Reanimated.View>
                         ))}
                     </ScrollView>
 
@@ -1356,8 +1404,8 @@ const sendToTelegram = async (promo: PromoState | null, items: ServiceItem[]): P
                     </View>
 
                     {loadingServices ? (
-                        <View style={styles.emptyBox}>
-                            <Text style={styles.emptyTitle}>{t.loadingText}</Text>
+                        <View>
+                            {[0, 1, 2].map((i) => <SkeletonCard key={i} />)}
                         </View>
                     ) : loadError ? (
                         <View style={styles.emptyBox}>
@@ -1388,10 +1436,10 @@ const sendToTelegram = async (promo: PromoState | null, items: ServiceItem[]): P
                             <Text style={styles.emptyTitle}>{showFavorites ? favText.emptyTitle : t.noResultsTitle}</Text>
                             <Text style={styles.emptySub}>{showFavorites ? favText.emptySub : t.noResultsDesc}</Text>
                         </View>
-                    ) : filteredServices.slice(0, visibleCount).map(item => {
+                    ) : filteredServices.slice(0, visibleCount).map((item, idx) => {
                         const inCart = cart.some(c => c.id === item.id);
                         return (
-                            <View key={item.id} style={styles.card}>
+                            <Reanimated.View key={item.id} entering={FadeInDown.duration(380).delay(Math.min(idx, 8) * 45)} style={styles.card}>
                                 <CardImageCarousel images={item.images} fallbackImg={item.img}>
                                     <View style={styles.ratingBadge}>
                                         <Feather name="star" size={11} color={Brand.gold} />
@@ -1461,7 +1509,7 @@ const sendToTelegram = async (promo: PromoState | null, items: ServiceItem[]): P
                                         </View>
                                     </View>
                                 </View>
-                            </View>
+                            </Reanimated.View>
                         );
                     })}
                 </ScrollView>
@@ -1716,12 +1764,13 @@ const sendToTelegram = async (promo: PromoState | null, items: ServiceItem[]): P
             />
 
             {/* DETAIL MODAL */}
-            <Modal visible={detailModalVisible} transparent animationType="slide" onRequestClose={() => setDetailModalVisible(false)}>
+            <Modal visible={detailModalVisible} transparent animationType="none" onRequestClose={closeDetail}>
                 <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.modalOverlayBottom}>
+                    <Animated.View pointerEvents="none" style={[{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: '#000' }, { opacity: backdrop }]} />
                     <Animated.View style={[styles.modalContentBottom, { transform: [{ translateY }] }]} {...panResponder.panHandlers}>
-                        <IconButton icon="x" onPress={() => setDetailModalVisible(false)} style={styles.closeXBtn} />
+                        <IconButton icon="x" onPress={closeDetail} style={styles.closeXBtn} />
                         {selectedItem && (
-                            <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+                            <ScrollView style={{ flex: 1 }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" onScroll={(e) => { detailScrollY.current = e.nativeEvent.contentOffset.y; }} scrollEventThrottle={16}>
                                 {(() => {
                                     const imgs = (selectedItem.images && selectedItem.images.length > 0)
                                         ? selectedItem.images
@@ -1807,10 +1856,10 @@ const sendToTelegram = async (promo: PromoState | null, items: ServiceItem[]): P
                                     variant="primary"
                                     fullWidth
                                     style={{ marginTop: 20 }}
-                                    onPress={() => { toggleCart(selectedItem); setDetailModalVisible(false); }}
+                                    onPress={() => { toggleCart(selectedItem); closeDetail(); }}
                                 />
                                 <ServiceReviews serviceId={selectedItem.id} lang={lang} />
-                                <Button label={t.close} variant="ghost" onPress={() => setDetailModalVisible(false)} style={{ marginTop: 6 }} />
+                                <Button label={t.close} variant="ghost" onPress={closeDetail} style={{ marginTop: 6 }} />
                             </ScrollView>
                         )}
                         {/* Rendered inside the sheet: iOS can't show two sibling modals at once. */}
@@ -2097,8 +2146,8 @@ const styles = StyleSheet.create(premiumStyles(scaled({
     tabTextActive: { color: '#2C2623' },
     modalOverlayCenter: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'center', alignItems: 'center', paddingHorizontal: 20 },
     datePickerModalContent: { width: '100%', maxWidth: 360, backgroundColor: '#FFF', borderRadius: 20, padding: 16, elevation: 5, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.25, shadowRadius: 4 },
-    modalOverlayBottom: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'flex-end' },
-    modalContentBottom: { backgroundColor: '#FFF', borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 20, maxHeight: '90%' },
+    modalOverlayBottom: { flex: 1, justifyContent: 'flex-end' },
+    modalContentBottom: { backgroundColor: '#FFF', borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 20, height: '90%' },
     closeXBtn: { alignSelf: 'flex-end', padding: 4, marginBottom: 8 },
     closeXBtnText: { fontSize: 22, color: '#8A7E75', fontWeight: '300' },
     detailImg: { width: '100%', height: 200, borderRadius: 12, marginBottom: 14 },
