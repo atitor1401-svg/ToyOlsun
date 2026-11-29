@@ -556,7 +556,7 @@ function CustomerDashboard({ lang, onLogout, onClose }: { lang: Language; onLogo
 
             <View style={styles.dashTabRow}>
                 <TouchableOpacity style={[styles.dashTab, tab === 'requests' && styles.dashTabActive]} onPress={() => setTab('requests')}>
-                    <Text style={[styles.dashTabText, tab === 'requests' && styles.dashTabTextActive]}>{pk.tab}</Text>
+                    <Text style={[styles.dashTabText, tab === 'requests' && styles.dashTabTextActive]} maxFontSizeMultiplier={1.2} numberOfLines={1}>{pk.tab}</Text>
                 </TouchableOpacity>
                 <TouchableOpacity style={[styles.dashTab, tab === 'orders' && styles.dashTabActive]} onPress={() => setTab('orders')}>
                     <Text style={[styles.dashTabText, tab === 'orders' && styles.dashTabTextActive]}>{t.myOrders}</Text>

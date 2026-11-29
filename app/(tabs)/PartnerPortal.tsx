@@ -1306,7 +1306,7 @@ function Dashboard({ lang, onLogout, onClose }: { lang: Language; onLogout: () =
                     )}
                 </TouchableOpacity>
                 <TouchableOpacity style={[styles.dashTab, activeTab === 'requests' && styles.dashTabActive]} onPress={() => setActiveTab('requests')}>
-                    <Text style={[styles.dashTabText, activeTab === 'requests' && styles.dashTabTextActive]}>{pr.tab}</Text>
+                    <Text style={[styles.dashTabText, activeTab === 'requests' && styles.dashTabTextActive]} maxFontSizeMultiplier={1.2} numberOfLines={1}>{pr.tab}</Text>
                     {newReqCount > 0 && (
                         <View style={styles.badgeContainer}>
                             <Text style={styles.badgeText}>{newReqCount > 99 ? '99+' : newReqCount}</Text>

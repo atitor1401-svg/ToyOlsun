@@ -106,7 +106,7 @@ export default function PackageBuilder({ visible, onClose, lang, onCreated }: { 
                 <Reanimated.View key={c.id} entering={FadeInDown.duration(320).delay(i * 35)} style={styles.cell}>
                   <Pressable onPress={() => toggle(c.id)} style={[styles.card, on && styles.cardOn]}>
                     <Text style={styles.emoji}>{c.emoji}</Text>
-                    <Text style={[styles.cardLabel, on && styles.cardLabelOn]} numberOfLines={1}>{(c as any)[lang]}</Text>
+                    <Text style={[styles.cardLabel, on && styles.cardLabelOn]} numberOfLines={1} maxFontSizeMultiplier={1.2}>{(c as any)[lang]}</Text>
                     {on && <View style={styles.check}><Feather name="check" size={12} color="#fff" /></View>}
                   </Pressable>
                 </Reanimated.View>
@@ -165,7 +165,7 @@ export default function PackageBuilder({ visible, onClose, lang, onCreated }: { 
           />
         </ScrollView>
 
-        <View style={styles.footer}>
+        <View style={[styles.footer, { paddingBottom: insets.bottom + 14 }]}>
           <View style={styles.totalRow}>
             <Text style={styles.totalLabel}>{t.total}</Text>
             <Text style={styles.totalValue}>{total.toLocaleString('en-US').replace(/,/g, ' ')} AZN</Text>
