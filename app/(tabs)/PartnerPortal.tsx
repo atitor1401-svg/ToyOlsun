@@ -723,11 +723,21 @@ function ServiceForm({
     });
     const changeCategory = (cat: CategoryFilter) => { setCategory(cat); setTags([]); };
 
+    const openPhotoSettings = () => {
+        Alert.alert(
+            lang === 'ru' ? 'Нет доступа к фото' : lang === 'en' ? 'No photo access' : 'Şəkillərə icazə yoxdur',
+            lang === 'ru' ? 'Вы запретили доступ к фото. Чтобы добавить фото, включите доступ в настройках iPhone.' : lang === 'en' ? 'Photo access was denied. To add photos, enable it in iPhone Settings.' : 'Şəkillərə icazəni rədd etmisiniz. Şəkil əlavə etmək üçün iPhone ayarlarından icazə verin.',
+            [
+                { text: lang === 'ru' ? 'Отмена' : lang === 'en' ? 'Cancel' : 'Ləğv et', style: 'cancel' },
+                { text: lang === 'ru' ? 'Открыть настройки' : lang === 'en' ? 'Open Settings' : 'Ayarları aç', onPress: () => Linking.openSettings() },
+            ],
+        );
+    };
     const pickVideo = async () => {
         if (!title.trim()) { Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning); return; }
         if (videoCount >= MAX_VIDEOS) { Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning); return; }
         const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
-        if (!permission.granted) return;
+        if (!permission.granted) { openPhotoSettings(); return; }
         const result = await ImagePicker.launchImageLibraryAsync({
             mediaTypes: ['videos'],
             videoMaxDuration: 60,
@@ -770,7 +780,7 @@ function ServiceForm({
             return;
         }
         const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
-        if (!permission.granted) return;
+        if (!permission.granted) { openPhotoSettings(); return; }
         const remaining = 6 - images.length;
         const result = await ImagePicker.launchImageLibraryAsync({
             mediaTypes: ['images'],
@@ -822,6 +832,18 @@ function ServiceForm({
     const handleSave = async () => {
         if (!title.trim() || !price.trim() || !address.trim() || phone.trim() === '+994' || !description.trim()) {
             Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+            Alert.alert(
+                lang === 'ru' ? 'Заполните все поля' : lang === 'en' ? 'Fill all fields' : 'Bütün sahələri doldurun',
+                lang === 'ru' ? 'Название, цена, адрес, телефон и описание обязательны.' : lang === 'en' ? 'Name, price, address, phone and description are required.' : 'Ad, qiymət, ünvan, telefon və təsvir mütləqdir.',
+            );
+            return;
+        }
+        if (images.length === 0) {
+            Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+            Alert.alert(
+                lang === 'ru' ? 'Добавьте фото' : lang === 'en' ? 'Add a photo' : 'Şəkil əlavə edin',
+                lang === 'ru' ? 'Нужно хотя бы одно фото услуги, иначе услугу нельзя сохранить.' : lang === 'en' ? 'At least one service photo is required to save.' : 'Yadda saxlamaq üçün ən azı bir xidmət şəkli lazımdır.',
+            );
             return;
         }
         setSaving(true);
