@@ -1,6 +1,6 @@
 import React from 'react';
 import { View, Pressable, StyleSheet } from 'react-native';
-import { Image } from 'expo-image';
+import ThumbImage from '@/components/ThumbImage';
 import { Ionicons } from '@expo/vector-icons';
 
 type Props = {
@@ -36,7 +36,7 @@ export default function MediaGrid({ images = [], width, videos = [], onOpen }: P
           ]}
         >
           {t.uri ? (
-            <Image source={{ uri: t.uri }} style={StyleSheet.absoluteFill} contentFit="cover" transition={150} />
+            <ThumbImage uri={t.uri} style={StyleSheet.absoluteFill} contentFit="cover" transition={150} />
           ) : null}
 
           {t.type === 'video' && (

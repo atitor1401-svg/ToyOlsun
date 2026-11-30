@@ -1439,7 +1439,7 @@ const sendToTelegram = async (promo: PromoState | null, items: ServiceItem[]): P
                     ) : filteredServices.slice(0, visibleCount).map((item, idx) => {
                         const inCart = cart.some(c => c.id === item.id);
                         return (
-                            <Reanimated.View key={item.id} entering={FadeInDown.duration(380).delay(Math.min(idx, 8) * 45)} style={styles.card}>
+                            <Reanimated.View key={item.id} entering={idx < 10 ? FadeInDown.duration(380).delay(idx * 45) : undefined} style={styles.card}>
                                 <CardImageCarousel images={item.images} fallbackImg={item.img}>
                                     <View style={styles.ratingBadge}>
                                         <Feather name="star" size={11} color={Brand.gold} />

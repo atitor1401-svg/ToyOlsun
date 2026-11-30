@@ -9,7 +9,7 @@ import {
     Animated, BackHandler, FlatList, Keyboard, Platform, ScrollView, StyleSheet,
     Text, TextInput, TouchableOpacity, View, useWindowDimensions,
 } from 'react-native';
-import { Image } from 'expo-image';
+import ThumbImage from '@/components/ThumbImage';
 import { Feather } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -109,15 +109,6 @@ const dailyOrder = <T extends ExploreService>(items: T[]): T[] => {
 };
 
 const coverOf = (s: ExploreService) => s.images?.[0] || s.img;
-
-// Supabase on-the-fly resize: decode a small image for the mosaic/list instead
-// of the full-resolution original (the real fix for scroll jank — far less GPU/
-// memory per tile). Non-Supabase URLs are returned unchanged.
-const thumbUrl = (url: string | undefined, w: number): string | undefined => {
-    if (!url || !url.includes('/storage/v1/object/public/')) return url;
-    return url.replace('/storage/v1/object/public/', '/storage/v1/render/image/public/')
-        + (url.includes('?') ? '&' : '?') + `width=${w}&quality=70`;
-};
 
 export default function ExploreSearch<T extends ExploreService>({
     visible, onClose, services, lang, onOpenService, tagLabel, formatPrice, onSearch,
@@ -281,13 +272,12 @@ export default function ExploreSearch<T extends ExploreService>({
 
     const renderTile = useCallback((item: T, w: number, h: number, showTitle: boolean) => (
         <TouchableOpacity key={item.id} activeOpacity={0.85} onPress={() => open(item)} style={{ width: w, height: h }}>
-            <Image
-                source={{ uri: thumbUrl(coverOf(item), 400) }}
+            <ThumbImage
+                uri={coverOf(item)}
                 style={styles.tileImg}
                 contentFit="cover"
                 transition={150}
                 recyclingKey={String(item.id)}
-                cachePolicy="memory-disk"
             />
             {(item.images?.length || 0) > 1 && (
                 <View style={styles.multiBadge}><Feather name="copy" size={13} color="#fff" /></View>
@@ -489,7 +479,7 @@ export default function ExploreSearch<T extends ExploreService>({
                     }
                     renderItem={({ item }) => (
                         <TouchableOpacity style={styles.resultRow} activeOpacity={0.7} onPress={() => open(item)}>
-                            <Image source={{ uri: thumbUrl(coverOf(item), 160) }} style={styles.resultThumb} contentFit="cover" recyclingKey={String(item.id)} cachePolicy="memory-disk" />
+                            <ThumbImage uri={coverOf(item)} style={styles.resultThumb} contentFit="cover" recyclingKey={String(item.id)} />
                             <View style={styles.resultBody}>
                                 {highlight(item.title)}
                                 <Text style={styles.resultSub} numberOfLines={1} maxFontSizeMultiplier={1.2}>
@@ -508,9 +498,10 @@ export default function ExploreSearch<T extends ExploreService>({
                     ListHeaderComponent={header}
                     keyboardShouldPersistTaps="handled"
                     keyboardDismissMode="on-drag"
-                    initialNumToRender={3}
-                    windowSize={5}
-                    maxToRenderPerBatch={3}
+                    initialNumToRender={2}
+                    windowSize={3}
+                    maxToRenderPerBatch={2}
+                    updateCellsBatchingPeriod={60}
                     removeClippedSubviews
                     contentContainerStyle={{ paddingBottom: insets.bottom + 24 }}
                 />

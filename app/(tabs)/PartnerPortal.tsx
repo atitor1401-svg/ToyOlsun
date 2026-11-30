@@ -139,6 +139,7 @@ const PORTAL_TEXT = {
         resetPasswordBtn: 'ŞİFRƏNİ YENİLƏ', backToLogin: '‹ Girişə qayıt',
         deleteAccount: 'Hesabı Sil', deleteAccountDesc: 'Hesabınızı və bütün xidmətlərinizi həmişəlik silər.',
         deleteAccountConfirmMsg: 'Hesabınızı silmək istədiyinizə əminsiniz? Bütün xidmətləriniz həmişəlik silinəcək. Bu geri qaytarıla bilməz.',
+        deletePwPrompt: 'Təsdiq üçün parolunuzu daxil edin', deletePwWrong: 'Parol yanlışdır',
         back: '‹ Geri', partnerName: 'Xidmətin adı', partnerNamePh: 'Məs: Elux Event Hall',
         partnerCategory: 'Kateqoriya', partnerPrice: 'Qiymət (AZN)', partnerPricePh: 'Məs: 150',
         partnerUnit: 'Ölçü vahidi', partnerAddress: 'Ünvan', partnerAddressPh: 'Şəhər, küçə',
@@ -177,6 +178,7 @@ const PORTAL_TEXT = {
         resetPasswordBtn: 'ОБНОВИТЬ ПАРОЛЬ', backToLogin: '‹ Назад ко входу',
         deleteAccount: 'Удалить аккаунт', deleteAccountDesc: 'Безвозвратно удалит аккаунт и все ваши услуги.',
         deleteAccountConfirmMsg: 'Вы уверены, что хотите удалить аккаунт? Все ваши услуги будут удалены безвозвратно. Это нельзя отменить.',
+        deletePwPrompt: 'Введите пароль для подтверждения', deletePwWrong: 'Неверный пароль',
         back: '‹ Назад', partnerName: 'Название услуги', partnerNamePh: 'Напр: Elux Event Hall',
         partnerCategory: 'Категория', partnerPrice: 'Цена (AZN)', partnerPricePh: 'Напр: 150',
         partnerUnit: 'Единица измерения', partnerAddress: 'Адрес', partnerAddressPh: 'Город, улица',
@@ -215,6 +217,7 @@ const PORTAL_TEXT = {
         resetPasswordBtn: 'UPDATE PASSWORD', backToLogin: '‹ Back to login',
         deleteAccount: 'Delete Account', deleteAccountDesc: 'Permanently deletes your account and all your services.',
         deleteAccountConfirmMsg: 'Are you sure you want to delete your account? All your services will be permanently deleted. This cannot be undone.',
+        deletePwPrompt: 'Enter your password to confirm', deletePwWrong: 'Wrong password',
         back: '‹ Back', partnerName: 'Service name', partnerNamePh: 'E.g: Elux Event Hall',
         partnerCategory: 'Category', partnerPrice: 'Price (AZN)', partnerPricePh: 'E.g: 150',
         partnerUnit: 'Unit', partnerAddress: 'Address', partnerAddressPh: 'City, street',
@@ -274,9 +277,10 @@ const slugify = (input: string) => {
 
 // Uploaded photos must stay under ~150 KB. Tries the sharpest setting first
 // and steps down only until a version fits; returns the JPEG as base64.
-const MAX_UPLOAD_BYTES = 150 * 1024;
+const MAX_UPLOAD_BYTES = 120 * 1024;
 const COMPRESS_STEPS = [
     { width: 1000, quality: 0.65 },
+    { width: 1000, quality: 0.6 },
     { width: 1000, quality: 0.55 },
     { width: 1000, quality: 0.45 },
     { width: 900, quality: 0.4 },
@@ -296,6 +300,16 @@ const compressForUpload = async (uri: string): Promise<string> => {
         if (base64.length * 0.75 <= MAX_UPLOAD_BYTES) break;
     }
     return base64;
+};
+
+// Small ~360px thumbnail (cheap to download & decode) for list/grid tiles.
+const makeThumb = async (uri: string): Promise<string> => {
+    const out = await ImageManipulator.manipulateAsync(
+        uri,
+        [{ resize: { width: 360 } }],
+        { compress: 0.4, format: ImageManipulator.SaveFormat.JPEG }
+    );
+    return FileSystem.readAsStringAsync(out.uri, { encoding: 'base64' });
 };
 
 function NewPasswordScreen({ lang, onDone }: { lang: Language; onDone: () => void }) {
@@ -793,14 +807,23 @@ function ServiceForm({
 
         setUploading(true);
         try {
+            const { data: ud } = await supabase.auth.getUser();
+            const ownerSeg = ud?.user?.id || 'anon'; // each partner gets their OWN folder — never shared by title
             const folderSlug = slugify(title);
             const uploaded: string[] = [];
             for (const asset of result.assets) {
                 const base64 = await compressForUpload(asset.uri);
-                const fileName = `partners/${folderSlug}/${Date.now()}-${Math.floor(Math.random() * 100000)}.jpg`;
+                const fileName = `partners/${ownerSeg}/${folderSlug}/${Date.now()}-${Math.floor(Math.random() * 100000)}.jpg`;
                 const contentType = 'image/jpeg';
-                const { error } = await supabase.storage.from('images').upload(fileName, decode(base64), { contentType, upsert: false });
+                const { error } = await supabase.storage.from('images').upload(fileName, decode(base64), { contentType, upsert: false, cacheControl: '31536000' });
                 if (error) throw error;
+                // Upload a small thumbnail next to it. Best-effort: if this fails
+                // (e.g. network), the photo is still saved and ThumbImage falls
+                // back to the full image — so the upload is never lost.
+                try {
+                    const thumb64 = await makeThumb(asset.uri);
+                    await supabase.storage.from('images').upload(fileName.replace(/\.jpg$/i, '_t.jpg'), decode(thumb64), { contentType, upsert: false, cacheControl: '31536000' });
+                } catch (te) { console.warn('Thumbnail upload failed (non-fatal):', te); }
                 const { data } = supabase.storage.from('images').getPublicUrl(fileName);
                 if (data?.publicUrl) uploaded.push(data.publicUrl);
             }
@@ -822,7 +845,8 @@ function ServiceForm({
             const idx = url.indexOf(marker);
             if (idx !== -1) {
                 const path = url.slice(idx + marker.length);
-                supabase.storage.from('images').remove([path]).catch(() => {});
+                // remove the full image and its thumbnail together
+                supabase.storage.from('images').remove([path, path.replace(/\.jpg$/i, '_t.jpg')]).catch(() => {});
             }
         } catch {
             // Non-fatal: image is removed from the form either way
@@ -850,7 +874,7 @@ function ServiceForm({
         try {
             const { data: userData } = await supabase.auth.getUser();
             const ownerId = userData?.user?.id;
-            const priceNum = parseFloat(price.replace(/[^0-9.]/g, ''));
+            const priceNum = parseFloat(price.replace(',', '.').replace(/[^0-9.]/g, ''));
 
             const payload: any = {
                 title: title.trim(),
@@ -910,7 +934,10 @@ function ServiceForm({
 
     return (
         <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
-            <Text style={styles.partnerLabel}>{t.partnerName}</Text>
+            <Text style={styles.requiredHint}>
+                <Text style={styles.requiredStar}>*</Text> {lang === 'ru' ? 'Поля со звёздочкой обязательны — заполните их' : lang === 'en' ? 'Fields marked with * are required — please fill them in' : 'Ulduzlu (*) xanalar vacibdir — zəhmət olmasa doldurun'}
+            </Text>
+            <Text style={styles.partnerLabel}>{t.partnerName} <Text style={styles.requiredStar}>*</Text></Text>
             <TextInput style={styles.partnerInput} value={title} onChangeText={setTitle} placeholder={t.partnerNamePh} placeholderTextColor="#A0968E" />
 
             <Text style={styles.partnerLabel}>{t.partnerCategory}</Text>
@@ -967,7 +994,7 @@ function ServiceForm({
 
             <View style={{ flexDirection: 'row', gap: 10 }}>
                 <View style={{ flex: 1 }}>
-                    <Text style={styles.partnerLabel}>{t.partnerPrice}</Text>
+                    <Text style={styles.partnerLabel}>{t.partnerPrice} <Text style={styles.requiredStar}>*</Text></Text>
                     <TextInput style={styles.partnerInput} value={price} onChangeText={setPrice} placeholder={t.partnerPricePh} keyboardType="numeric" placeholderTextColor="#A0968E" />
                 </View>
                 <View style={{ flex: 1 }}>
@@ -976,20 +1003,20 @@ function ServiceForm({
                 </View>
             </View>
 
-            <Text style={styles.partnerLabel}>{t.partnerAddress}</Text>
+            <Text style={styles.partnerLabel}>{t.partnerAddress} <Text style={styles.requiredStar}>*</Text></Text>
             <TextInput style={styles.partnerInput} value={address} onChangeText={setAddress} placeholder={t.partnerAddressPh} placeholderTextColor="#A0968E" />
 
-            <Text style={styles.partnerLabel}>{t.partnerPhone}</Text>
+            <Text style={styles.partnerLabel}>{t.partnerPhone} <Text style={styles.requiredStar}>*</Text></Text>
             <TextInput style={styles.partnerInput} value={phone} onChangeText={(text) => { if (!text.startsWith('+994 ')) setPhone('+994 '); else setPhone(text); }} keyboardType="phone-pad" placeholderTextColor="#A0968E" />
 
-            <Text style={styles.partnerLabel}>{t.partnerDescription}</Text>
+            <Text style={styles.partnerLabel}>{t.partnerDescription} <Text style={styles.requiredStar}>*</Text></Text>
             <TextInput style={[styles.partnerInput, { height: 80, textAlignVertical: 'top' }]} value={description} onChangeText={setDescription} placeholder={t.partnerDescriptionPh} multiline placeholderTextColor="#A0968E" />
 
             <Text style={styles.partnerLabel}>{t.partnerCapacity}</Text>
             <TextInput style={styles.partnerInput} value={capacity} onChangeText={setCapacity} placeholder={t.partnerCapacityPh} placeholderTextColor="#A0968E" />
 
             <Text style={styles.partnerLabel}>
-                {lang === 'ru' ? 'Фото и видео' : lang === 'en' ? 'Photos & video' : 'Şəkil və video'} ({images.length}/6 · {videoCount}/{MAX_VIDEOS} video)
+                {lang === 'ru' ? 'Фото и видео' : lang === 'en' ? 'Photos & video' : 'Şəkil və video'} <Text style={styles.requiredStar}>*</Text> ({images.length}/6 · {videoCount}/{MAX_VIDEOS} video)
             </Text>
             {(images.length > 0 || videoCount > 0) && (
                 <View style={styles.partnerImageGrid}>
@@ -1110,7 +1137,9 @@ function Dashboard({ lang, onLogout, onClose }: { lang: Language; onLogout: () =
         } catch (_e) { Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error); } finally { setOfferSaving(false); }
     };
     const [userId, setUserId] = useState<string | null>(null);
-    useEffect(() => { supabase.auth.getUser().then(({ data }) => setUserId(data?.user?.id ?? null)); }, []);
+    const [deletePassword, setDeletePassword] = useState('');
+    const [authProvider, setAuthProvider] = useState<string | null>(null);
+    useEffect(() => { supabase.auth.getUser().then(({ data }) => { setUserId(data?.user?.id ?? null); setAuthProvider((data?.user?.app_metadata?.provider as string) ?? null); }); }, []);
     const unreadMessages = useUnreadCount('partner', userId);
     const [services, setServices] = useState<PartnerService[]>([]);
     const [orders, setOrders] = useState<PartnerOrder[]>([]);
@@ -1211,9 +1240,11 @@ function Dashboard({ lang, onLogout, onClose }: { lang: Language; onLogout: () =
                         return idx !== -1 ? url.slice(idx + marker.length) : null;
                     })
                     .filter((p): p is string => !!p);
-                console.log('Deleting storage paths:', JSON.stringify(paths));
-                if (paths.length > 0) {
-                    const { data: removeData, error: removeError } = await supabase.storage.from('images').remove(paths);
+                // include each image's thumbnail (<name>_t.jpg) in the removal
+                const allPaths = paths.flatMap(p => [p, p.replace(/\.jpg$/i, '_t.jpg')]);
+                console.log('Deleting storage paths:', JSON.stringify(allPaths));
+                if (allPaths.length > 0) {
+                    const { data: removeData, error: removeError } = await supabase.storage.from('images').remove(allPaths);
                     console.log('Storage remove result:', JSON.stringify({ removeData, removeError }));
                 }
             } catch (storageErr) {
@@ -1229,6 +1260,16 @@ function Dashboard({ lang, onLogout, onClose }: { lang: Language; onLogout: () =
     const handleDeleteAccount = async () => {
         setDeletingAccount(true);
         try {
+            const { data: ud } = await supabase.auth.getUser();
+            const email = ud?.user?.email;
+            const provider = (ud?.user?.app_metadata?.provider as string) || authProvider;
+            // Email/password accounts must re-enter their password. Apple/Google
+            // accounts have no password, so the confirmation itself is enough.
+            if (provider === 'email') {
+                if (!email || !deletePassword) { setDeletingAccount(false); Alert.alert(t.deleteAccount, t.deletePwPrompt); return; }
+                const { error: pwErr } = await supabase.auth.signInWithPassword({ email, password: deletePassword });
+                if (pwErr) { setDeletingAccount(false); Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error); Alert.alert(t.deleteAccount, t.deletePwWrong); return; }
+            }
             const apple = await getAppleCodeForDeletion();
             if (apple.cancelled) { setDeletingAccount(false); return; }
             const { data, error } = await supabase.functions.invoke('smooth-responder', {
@@ -1532,6 +1573,17 @@ function Dashboard({ lang, onLogout, onClose }: { lang: Language; onLogout: () =
 
                         <Text style={[styles.confirmTitle, { marginTop: 24 }]}>{t.deleteAccount}</Text>
                         <Text style={styles.confirmMsg}>{t.deleteAccountDesc}</Text>
+                        {authProvider === 'email' && (
+                            <TextInput
+                                style={[styles.partnerInput, { marginTop: 12 }]}
+                                placeholder={t.deletePwPrompt}
+                                placeholderTextColor="#A0968E"
+                                secureTextEntry
+                                autoCapitalize="none"
+                                value={deletePassword}
+                                onChangeText={setDeletePassword}
+                            />
+                        )}
                         <Button
                             label={t.deleteAccount}
                             variant="danger"
@@ -1613,6 +1665,8 @@ const styles = StyleSheet.create(premiumStyles(scaled({
     authModeTabText: { fontSize: 13, fontWeight: '600', color: '#8A7E75', letterSpacing: 0.4 },
     authModeTabTextActive: { color: '#E3C77A' },
     partnerLabel: { fontSize: 10.5, fontWeight: '600', color: '#8A7E75', textTransform: 'uppercase', letterSpacing: 1.4, marginBottom: 8, marginTop: 16 },
+    requiredStar: { color: '#E53E3E', fontWeight: '800' },
+    requiredHint: { fontSize: 12.5, color: '#B0392C', backgroundColor: '#F5DCD9', borderRadius: 10, paddingVertical: 8, paddingHorizontal: 12, marginTop: 4, fontWeight: '600' },
     partnerInput: { backgroundColor: '#FFF', borderWidth: 1, borderColor: '#E6DFD5', borderRadius: 14, paddingVertical: 14, paddingHorizontal: 16, fontSize: 15, color: '#1F1A17' },
     partnerCatRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
     partnerCatChip: { paddingVertical: 8, paddingHorizontal: 14, borderRadius: 18, backgroundColor: '#FFF', borderWidth: 1, borderColor: '#EFECE6' },

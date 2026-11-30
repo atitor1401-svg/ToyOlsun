@@ -66,6 +66,7 @@ const CUSTOMER_TEXT = {
         newPassword: 'Yeni Şifrə', resetPasswordBtn: 'ŞİFRƏNİ YENİLƏ', backToLogin: '‹ Girişə qayıt',
         deleteAccount: 'Hesabı Sil', deleteAccountDesc: 'Hesabınızı, müraciətlərinizi və rəylərinizi həmişəlik silər.',
         deleteAccountConfirmMsg: 'Hesabınızı silmək istədiyinizə əminsiniz? Bu geri qaytarıla bilməz.',
+        deletePwPrompt: 'Təsdiq üçün parolunuzu daxil edin', deletePwWrong: 'Parol yanlışdır',
         deleteConfirmYes: 'Bəli, sil', deleteConfirmNo: 'Xeyr', cancel: 'Ləğv et',
         logoutConfirmTitle: 'Çıxış', logoutConfirmMsg: 'Hesabdan çıxmaq istədiyinizə əminsiniz?',
         logoutYes: 'Çıx', logoutNo: 'Ləğv et',
@@ -100,6 +101,7 @@ const CUSTOMER_TEXT = {
         newPassword: 'Новый пароль', resetPasswordBtn: 'ОБНОВИТЬ ПАРОЛЬ', backToLogin: '‹ Назад ко входу',
         deleteAccount: 'Удалить аккаунт', deleteAccountDesc: 'Безвозвратно удалит аккаунт, заказы и отзывы.',
         deleteAccountConfirmMsg: 'Вы уверены, что хотите удалить аккаунт? Это нельзя отменить.',
+        deletePwPrompt: 'Введите пароль для подтверждения', deletePwWrong: 'Неверный пароль',
         deleteConfirmYes: 'Да, удалить', deleteConfirmNo: 'Нет', cancel: 'Отмена',
         logoutConfirmTitle: 'Выход', logoutConfirmMsg: 'Вы уверены, что хотите выйти из аккаунта?',
         logoutYes: 'Выйти', logoutNo: 'Отмена',
@@ -134,6 +136,7 @@ const CUSTOMER_TEXT = {
         newPassword: 'New Password', resetPasswordBtn: 'UPDATE PASSWORD', backToLogin: '‹ Back to login',
         deleteAccount: 'Delete Account', deleteAccountDesc: 'Permanently deletes your account, orders, and reviews.',
         deleteAccountConfirmMsg: 'Are you sure you want to delete your account? This cannot be undone.',
+        deletePwPrompt: 'Enter your password to confirm', deletePwWrong: 'Wrong password',
         deleteConfirmYes: 'Yes, delete', deleteConfirmNo: 'No', cancel: 'Cancel',
         logoutConfirmTitle: 'Log Out', logoutConfirmMsg: 'Are you sure you want to log out?',
         logoutYes: 'Log Out', logoutNo: 'Cancel',
@@ -435,7 +438,7 @@ const PK_T = {
 function CustomerDashboard({ lang, onLogout, onClose }: { lang: Language; onLogout: () => void; onClose: () => void }) {
     const t = CUSTOMER_TEXT[lang];
     const [userId, setUserId] = useState<string | null>(null);
-    useEffect(() => { supabase.auth.getUser().then(({ data }) => setUserId(data?.user?.id ?? null)); }, []);
+    useEffect(() => { supabase.auth.getUser().then(({ data }) => { setUserId(data?.user?.id ?? null); setAuthProvider((data?.user?.app_metadata?.provider as string) ?? null); }); }, []);
     const [tab, setTab] = useState<'orders' | 'messages' | 'requests'>('requests');
     const [showBuilder, setShowBuilder] = useState(false);
     const [myRequests, setMyRequests] = useState<MyRequest[]>([]);
@@ -462,6 +465,8 @@ function CustomerDashboard({ lang, onLogout, onClose }: { lang: Language; onLogo
     const [showSettings, setShowSettings] = useState(false);
     const [cancelTarget, setCancelTarget] = useState<CustomerOrder | null>(null);
     const [deletingAccount, setDeletingAccount] = useState(false);
+    const [deletePassword, setDeletePassword] = useState('');
+    const [authProvider, setAuthProvider] = useState<string | null>(null);
     const [notifStatus, setNotifStatus] = useState<'idle' | 'loading' | 'granted' | 'denied'>('idle');
 
     useEffect(() => {
@@ -517,9 +522,19 @@ function CustomerDashboard({ lang, onLogout, onClose }: { lang: Language; onLogo
     const handleDeleteAccount = async () => {
         setDeletingAccount(true);
         try {
+            const { data: ud } = await supabase.auth.getUser();
+            const email = ud?.user?.email;
+            const provider = (ud?.user?.app_metadata?.provider as string) || authProvider;
+            // Email/password accounts must re-enter their password. Apple/Google
+            // accounts have no password, so the confirmation itself is enough.
+            if (provider === 'email') {
+                if (!email || !deletePassword) { setDeletingAccount(false); Alert.alert(t.deleteAccount, t.deletePwPrompt); return; }
+                const { error: pwErr } = await supabase.auth.signInWithPassword({ email, password: deletePassword });
+                if (pwErr) { setDeletingAccount(false); Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error); Alert.alert(t.deleteAccount, t.deletePwWrong); return; }
+            }
             const apple = await getAppleCodeForDeletion();
             if (apple.cancelled) { setDeletingAccount(false); return; }
-            const { data, error } = await supabase.functions.invoke('smooth-responder', {
+            const { error } = await supabase.functions.invoke('smooth-responder', {
                 body: apple.code ? { appleAuthorizationCode: apple.code } : {},
             });
             if (error) throw error;
@@ -714,6 +729,17 @@ function CustomerDashboard({ lang, onLogout, onClose }: { lang: Language; onLogo
 
                         <Text style={[styles.confirmTitle, { marginTop: 24 }]}>{t.deleteAccount}</Text>
                         <Text style={styles.confirmMsg}>{t.deleteAccountDesc}</Text>
+                        {authProvider === 'email' && (
+                            <TextInput
+                                style={[styles.input, { marginTop: 12 }]}
+                                placeholder={t.deletePwPrompt}
+                                placeholderTextColor="#A0968E"
+                                secureTextEntry
+                                autoCapitalize="none"
+                                value={deletePassword}
+                                onChangeText={setDeletePassword}
+                            />
+                        )}
                         <Button
                             label={t.deleteAccount}
                             variant="danger"
