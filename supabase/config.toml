@@ -21,3 +21,10 @@ entrypoint = "./functions/send-push/index.ts"
 enabled = true
 # Public partner sign-up form (toyolsun.world/partnyor) → Telegram. No login.
 verify_jwt = false
+
+[functions.video]
+enabled = true
+# Playback of approved videos is public (guests, no login); auth is checked
+# inside the function for non-approved/owner previews.
+verify_jwt = false
+entrypoint = "./functions/video/index.ts"

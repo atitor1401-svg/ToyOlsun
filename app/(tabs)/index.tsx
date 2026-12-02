@@ -45,6 +45,7 @@ import AvailabilityView from '@/components/calendar/AvailabilityView';
 import { useCalendarLocale } from '@/components/calendar/calendarLocale';
 import ChatThread from '@/components/chat/ChatThread';
 import { useRememberedCovers } from '@/lib/coverCache';
+import { thumbOf } from '@/lib/imageThumb';
 
 // Welcome-card photos built into the app: shown on a first launch without
 // internet, before any photo has been loaded from the server.
@@ -498,6 +499,10 @@ function ImageWithLoader({ uri, width }: { uri: string; width: number }) {
                     source={{ uri }}
                     style={{ width: '100%', height: '100%' }}
                     contentFit="cover"
+                    cachePolicy="memory-disk"
+                    placeholder={thumbOf(uri) ? { uri: thumbOf(uri) } : undefined}
+                    placeholderContentFit="cover"
+                    transition={200}
                     onLoadEnd={() => setLoading(false)}
                     onError={() => { setLoading(false); setFailed(true); }}
                 />
@@ -550,6 +555,10 @@ function CardImageCarousel({ images, fallbackImg, children }: { images?: string[
                                 source={{ uri }}
                                 style={{ width: containerWidth, height }}
                                 contentFit="cover"
+                                cachePolicy="memory-disk"
+                                placeholder={thumbOf(uri) ? { uri: thumbOf(uri) } : undefined}
+                                placeholderContentFit="cover"
+                                transition={200}
                                 onError={() => setFailedUris(prev => new Set(prev).add(uri))}
                             />
                         ) : (

@@ -16,7 +16,8 @@ export type ServicePackage = { id: number; service_id: number; title: string; pr
 
 /** Create a package request with one line (category + max price) per service wanted. */
 export async function createRequest(input: { event_date?: string | null; note?: string | null; items: RequestItemInput[] }): Promise<number> {
-  const { data: { user } } = await supabase.auth.getUser();
+  const { data: { session } } = await supabase.auth.getSession();
+  const user = session?.user ?? null;
   if (!user) throw new Error('not_authenticated');
   if (!input.items.length) throw new Error('no_items');
   const { data: prof } = await supabase.from('profiles').select('full_name').eq('id', user.id).maybeSingle();
@@ -86,7 +87,8 @@ export type PartnerRequestItem = RequestItem & {
 
 /** Open request lines that match one of the partner's approved service categories. */
 export async function getPartnerRequestItems(): Promise<PartnerRequestItem[]> {
-  const { data: { user } } = await supabase.auth.getUser();
+  const { data: { session } } = await supabase.auth.getSession();
+  const user = session?.user ?? null;
   if (!user) return [];
   const { data: svcs } = await supabase.from('service').select('id,category,title').eq('owner_id', user.id).eq('status', 'approved');
   if (!svcs?.length) return [];
@@ -119,7 +121,8 @@ export async function getPartnerRequestItems(): Promise<PartnerRequestItem[]> {
 
 /** Partner makes (or updates) an offer on a request line using one of their services. */
 export async function makeOffer(input: { item_id: number; request_id: number; service_id: number; price: number; message?: string }): Promise<void> {
-  const { data: { user } } = await supabase.auth.getUser();
+  const { data: { session } } = await supabase.auth.getSession();
+  const user = session?.user ?? null;
   if (!user) throw new Error('not_authenticated');
   const existing = await supabase.from('request_offer').select('id').eq('item_id', input.item_id).eq('partner_id', user.id).maybeSingle();
   if (existing.data?.id) {
