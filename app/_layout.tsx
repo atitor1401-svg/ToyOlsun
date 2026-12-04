@@ -11,6 +11,7 @@ import { useEffect, useState } from 'react';
 import { useFonts } from 'expo-font';
 import * as SplashScreen from 'expo-splash-screen';
 import { fontAssets } from '@/lib/typography';
+import { AuthProvider } from '@/lib/auth/AuthProvider';
 
 // Keep the splash screen up until the premium fonts are ready, so text
 // doesn't jump from the system font to the real one on first frame.
@@ -60,6 +61,7 @@ export default Sentry.wrap(function RootLayout() {
 
     return (
     <SafeAreaProvider>
+      <AuthProvider>
       <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
         <Stack>
           <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
@@ -67,6 +69,7 @@ export default Sentry.wrap(function RootLayout() {
         </Stack>
         <StatusBar style="auto" />
       </ThemeProvider>
+      </AuthProvider>
     </SafeAreaProvider>
   );
 });

@@ -17,6 +17,7 @@ import {
     signInWithApple,
     signInWithGoogle,
 } from '@/lib/socialAuth';
+import { useAuth } from '@/lib/auth/AuthProvider';
 
 const PRIVACY_URL = 'https://atitor1401-svg.github.io/ToyOlsun/index.html';
 
@@ -71,6 +72,7 @@ type Props = {
 
 export default function SocialSignIn({ lang, role, disabled, onAuthed }: Props) {
     const t = TEXT[lang];
+    const { signInAs } = useAuth();
     const [appleAvailable, setAppleAvailable] = useState(false);
     const googleAvailable = isGoogleSignInAvailable();
     const [busy, setBusy] = useState<null | 'apple' | 'google'>(null);
@@ -88,7 +90,7 @@ export default function SocialSignIn({ lang, role, disabled, onAuthed }: Props) 
         if (busy || disabled) return;
         setError('');
         setBusy(provider);
-        const result = provider === 'apple' ? await signInWithApple(role) : await signInWithGoogle(role);
+        const result = provider === 'apple' ? await signInWithApple(role, signInAs) : await signInWithGoogle(role, signInAs);
         setBusy(null);
         if (result.ok) {
             Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);

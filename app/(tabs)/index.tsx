@@ -46,6 +46,7 @@ import { useCalendarLocale } from '@/components/calendar/calendarLocale';
 import ChatThread from '@/components/chat/ChatThread';
 import { useRememberedCovers } from '@/lib/coverCache';
 import { thumbOf } from '@/lib/imageThumb';
+import { useAuth } from '@/lib/auth/AuthProvider';
 
 // Welcome-card photos built into the app: shown on a first launch without
 // internet, before any photo has been loaded from the server.
@@ -645,8 +646,12 @@ export default function LuxuryApp() {
     // --- Partner portal ---
     const [showPartnerPortal, setShowPartnerPortal] = useState<boolean>(false);
     const [showCustomerPortal, setShowCustomerPortal] = useState<boolean>(false);
-    const [partnerLoggedIn, setPartnerLoggedIn] = useState<boolean>(false);
-    const [customerLoggedIn, setCustomerLoggedIn] = useState<boolean>(false);
+    const auth = useAuth();
+    const partnerLoggedIn = auth.status === 'authed' && auth.role === 'partner';
+    const customerLoggedIn = auth.status === 'authed' && auth.role === 'customer';
+    // Not known yet: the account buttons keep their place but stay invisible,
+    // so guest buttons never flash for someone who is signed in.
+    const authPending = auth.status === 'initializing' || auth.status === 'error';
 
     const translateY = React.useRef(new Animated.Value(0)).current;
     const backdrop = React.useRef(new Animated.Value(0)).current; // 0..0.55 dim behind the sheet
@@ -685,39 +690,21 @@ export default function LuxuryApp() {
     const { width } = useWindowDimensions();
     const t = TRANSLATIONS[lang];
 
-        const checkUserRole = async (session: any) => {
-        if (!session) {
-            setPartnerLoggedIn(false);
-            setCustomerLoggedIn(false);
-            return;
-        }
-        const { data: profile } = await supabase.from('profiles').select('role').eq('id', session.user.id).maybeSingle();
-        if (profile?.role === 'customer') {
-            setCustomerLoggedIn(true);
-            setPartnerLoggedIn(false);
-        } else {
-            setPartnerLoggedIn(true);
-            setCustomerLoggedIn(false);
-        }
-    };
-
     // Registers the push token here only (not also in PartnerPortal/
     // CustomerPortal, which are always mounted alongside this screen) —
     // doing it from all three at once caused concurrent duplicate upserts
     // of the same token and intermittent RLS errors in the logs.
+    // Runs once at start and again whenever another account signs in.
+    const pushLinkedTo = React.useRef<string | null | undefined>(undefined);
     useEffect(() => {
-        supabase.auth.getSession().then(({ data }) => {
-            checkUserRole(data.session);
-            registerPushTokenForUser(data.session?.user?.id ?? null);
-        });
-        const { data: listener } = supabase.auth.onAuthStateChange((event, newSession) => {
-            checkUserRole(newSession);
-            if (event === 'SIGNED_IN') {
-                registerPushTokenForUser(newSession?.user?.id ?? null);
-            }
-        });
-        return () => { listener.subscription.unsubscribe(); };
-    }, []);
+        if (auth.status !== 'authed' && auth.status !== 'guest') return;
+        const id = auth.status === 'authed' ? auth.userId : null;
+        const previous = pushLinkedTo.current;
+        pushLinkedTo.current = id;
+        // Signing out only unregisters (done by the portal that signs out).
+        if (previous !== undefined && (id === null || id === previous)) return;
+        registerPushTokenForUser(id);
+    }, [auth.status, auth.userId]);
 
     // Re-sends any order notification that failed earlier (e.g. no signal at
     // checkout) when the app opens or comes back to the foreground.
@@ -907,8 +894,7 @@ const sendToTelegram = async (promo: PromoState | null, items: ServiceItem[]): P
         if (submitting) return false;
         setSubmitting(true);
         let telegramOk = false;
-        const { data: userData } = await supabase.auth.getUser();
-        const currentUserId = userData?.user?.id || null;
+        const currentUserId = auth.userId;
         try {
             telegramOk = await sendOrderToTelegram({
                 fullName,
@@ -1057,8 +1043,7 @@ const sendToTelegram = async (promo: PromoState | null, items: ServiceItem[]): P
     const openChat = async (item: ServiceItem) => {
         if (chatOpening) return;
         Haptics.selectionAsync();
-        const { data } = await supabase.auth.getSession();
-        const userId = data.session?.user?.id;
+        const userId = auth.userId;
         if (!userId) {
             setDetailModalVisible(false);
             setShowCustomerPortal(true);
@@ -1308,17 +1293,17 @@ const sendToTelegram = async (promo: PromoState | null, items: ServiceItem[]): P
                     ))}
                 </View>
                                                 {!customerLoggedIn && (
-                    <TouchableOpacity style={partnerLoggedIn ? styles.myAccountBtnWelcome : styles.partnerLinkWelcome} onPress={() => setShowPartnerPortal(true)}>
+                    <TouchableOpacity style={[partnerLoggedIn ? styles.myAccountBtnWelcome : styles.partnerLinkWelcome, authPending && styles.authPendingHidden]} disabled={authPending} onPress={() => setShowPartnerPortal(true)}>
                         <Text style={partnerLoggedIn ? styles.myAccountBtnWelcomeText : styles.partnerLinkWelcomeText}>{partnerLoggedIn ? t.myAccountBtn : t.partnerBtn}</Text>
                     </TouchableOpacity>
                 )}
                 {!partnerLoggedIn && (
-                    <TouchableOpacity style={customerLoggedIn ? styles.myAccountBtnWelcome : styles.customerLinkWelcome} onPress={() => setShowCustomerPortal(true)}>
+                    <TouchableOpacity style={[customerLoggedIn ? styles.myAccountBtnWelcome : styles.customerLinkWelcome, authPending && styles.authPendingHidden]} disabled={authPending} onPress={() => setShowCustomerPortal(true)}>
                         <Text style={customerLoggedIn ? styles.myAccountBtnWelcomeText : styles.customerLinkWelcomeText}>{customerLoggedIn ? t.myAccountBtn : t.customerBtn}</Text>
                     </TouchableOpacity>
                 )}
                 {!partnerLoggedIn && (
-                    <Text style={styles.partnerContactHint} maxFontSizeMultiplier={1.15}>{t.partnerContactHint}</Text>
+                    <Text style={[styles.partnerContactHint, authPending && styles.authPendingHidden]} maxFontSizeMultiplier={1.15}>{t.partnerContactHint}</Text>
                 )}
                 </ScrollView>
                 <PartnerPortal lang={lang} visible={showPartnerPortal} onClose={() => setShowPartnerPortal(false)} />
@@ -1849,7 +1834,7 @@ const sendToTelegram = async (promo: PromoState | null, items: ServiceItem[]): P
                                         </View>
                                     );
                                 })()}
-                                {!partnerLoggedIn && selectedItem.owner_id && (
+                                {!partnerLoggedIn && !authPending && selectedItem.owner_id && (
                                     <Button
                                         label={growthText.writeToPartner}
                                         icon="message-circle"
@@ -1872,7 +1857,7 @@ const sendToTelegram = async (promo: PromoState | null, items: ServiceItem[]): P
                             </ScrollView>
                         )}
                         {/* Rendered inside the sheet: iOS can't show two sibling modals at once. */}
-                        {chat && (
+                        {chat && chat.userId === auth.userId && (
                             <ChatThread
                                 visible
                                 conversationId={chat.id}
@@ -2006,6 +1991,7 @@ const styles = StyleSheet.create(premiumStyles(scaled({
     changeEventText: { fontSize: 14, color: '#8A7E75', fontWeight: '600' },
     partnerBtn: { position: 'absolute', right: 16, top: 12, backgroundColor: '#2C2623', paddingVertical: 6, paddingHorizontal: 12, borderRadius: 14 },
     partnerBtnText: { fontSize: 12, color: '#D4AF37', fontWeight: '700' },
+    authPendingHidden: { opacity: 0 },
     partnerLinkWelcome: { alignSelf: 'stretch', marginTop: isShortScreen ? 14 : 24, paddingVertical: isShortScreen ? 12 : 14, borderRadius: 999, borderWidth: 1, borderColor: '#1F1A17', alignItems: 'center' },
     partnerLinkWelcomeText: { fontSize: 13, color: '#1F1A17', fontWeight: '600', letterSpacing: 0.5 },
     myAccountBtnWelcome: { alignSelf: 'stretch', marginTop: isShortScreen ? 14 : 24, backgroundColor: '#1F1A17', paddingVertical: isShortScreen ? 12 : 14, borderRadius: 999, alignItems: 'center' },

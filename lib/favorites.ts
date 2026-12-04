@@ -7,8 +7,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from './supabase';
 import { logServiceEvent } from './serviceEvents';
+import { useAuth } from './auth/AuthProvider';
 
 const KEY = 'toyolsun.favorites';
+const OWNER_KEY = 'toyolsun.favorites.owner'; // whose account list the phone copy holds
 
 async function readLocal(): Promise<string[]> {
     try {
@@ -21,7 +23,7 @@ async function readLocal(): Promise<string[]> {
 }
 
 function writeLocal(ids: string[]) {
-    AsyncStorage.setItem(KEY, JSON.stringify(ids)).catch(() => {});
+    return AsyncStorage.setItem(KEY, JSON.stringify(ids)).catch(e => console.warn('Favourites not saved on the phone:', e));
 }
 
 // Merge phone + account lists and upload whatever the account is missing.
@@ -42,34 +44,38 @@ async function syncWithAccount(userId: string, local: string[]): Promise<string[
 export function useFavorites() {
     const [ids, setIds] = useState<string[]>([]);
     const userIdRef = useRef<string | null>(null);
+    const { status, userId } = useAuth();
+    const accountId = status === 'authed' ? userId : null;
+    // Until the session is confirmed we don't know that someone has left.
+    const personKnown = userId !== null || status === 'guest';
 
     useEffect(() => {
         let alive = true;
+        userIdRef.current = accountId;
 
-        const load = async (userId: string | null) => {
-            userIdRef.current = userId;
+        const load = async () => {
+            const owner = await AsyncStorage.getItem(OWNER_KEY);
+            if (personKnown && owner && owner !== userId) {
+                // Signed out or another account: the list is safe in the old
+                // account; the next person must not inherit it.
+                await writeLocal([]);
+                await AsyncStorage.removeItem(OWNER_KEY);
+                if (alive) setIds([]);
+            }
             const local = await readLocal();
-            if (alive) setIds(local);
-            if (!userId) return;
-            const merged = await syncWithAccount(userId, local);
+            if (!alive) return;
+            setIds(local);
+            if (!accountId) return;
+            await AsyncStorage.setItem(OWNER_KEY, accountId);
+            const merged = await syncWithAccount(accountId, local);
             if (!alive) return;
             setIds(merged);
             writeLocal(merged);
         };
 
-        supabase.auth.getSession().then(({ data }) => load(data.session?.user?.id ?? null));
-        const { data: sub } = supabase.auth.onAuthStateChange((event, session) => {
-            if (event === 'SIGNED_IN') load(session?.user?.id ?? null);
-            if (event === 'SIGNED_OUT' && userIdRef.current) {
-                // The list is safe in the account; clear the phone copy so the
-                // next person signing in on this phone doesn't inherit it.
-                userIdRef.current = null;
-                writeLocal([]);
-                if (alive) setIds([]);
-            }
-        });
-        return () => { alive = false; sub.subscription.unsubscribe(); };
-    }, []);
+        load().catch(e => console.warn('Favourites not loaded:', e));
+        return () => { alive = false; };
+    }, [userId, accountId, personKnown]);
 
     const toggle = useCallback((id: string | number) => {
         const key = String(id);

@@ -12,6 +12,7 @@ import * as ImagePicker from 'expo-image-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import { decode } from 'base64-arraybuffer';
 import { supabase } from '../../lib/supabase';
+import { useAuth } from '@/lib/auth/AuthProvider';
 import { registerForPushNotificationsAsync, sendLocalTestNotification, getNotificationPermissionStatus, unregisterPushTokenForUser } from '../../lib/notifications';
 import { uploadServiceVideo, deleteServiceVideo, getServiceVideos, localVideoThumb, MAX_VIDEO_SIZE } from '../../lib/videoUpload';
 import { getPartnerRequestItems, makeOffer, withdrawOffer, type PartnerRequestItem } from '../../lib/marketplace';
@@ -361,6 +362,7 @@ function NewPasswordScreen({ lang, onDone }: { lang: Language; onDone: () => voi
 
 function AuthScreen({ lang, onAuthed }: { lang: Language; onAuthed: () => void }) {
     const t = PORTAL_TEXT[lang];
+    const { signInAs } = useAuth();
     const [mode, setMode] = useState<'login' | 'signup' | 'forgot' | 'reset' | 'confirm'>('login');
     const [email, setEmail] = useState('');
     const [password, setPassword] = useState('');
@@ -398,20 +400,18 @@ function AuthScreen({ lang, onAuthed }: { lang: Language; onAuthed: () => void }
                 setLoading(false);
                 return;
                         } else {
-                const { error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
-                if (error) throw error;
-
-                // Rol yoxlaması: müştəri hesabı, partnyor portalına girə bilməz
-                const { data: userData } = await supabase.auth.getUser();
-                const uid = userData?.user?.id;
-                if (uid) {
-                    const { data: profile } = await supabase.from('profiles').select('role').eq('id', uid).maybeSingle();
-                    if (profile?.role === 'customer') {
-                        await supabase.auth.signOut();
+                const result = await signInAs({
+                    role: 'partner',
+                    email: email.trim(),
+                    run: () => supabase.auth.signInWithPassword({ email: email.trim(), password }),
+                });
+                if (!result.ok) {
+                    if (result.reason === 'wrongRole') {
                         setErrorMsg('Bu hesab, müştəri kimi qeydiyyatdan keçib. Partnyor girişi üçün, ayrı hesab yaradın.');
                         setLoading(false);
                         return;
                     }
+                    throw result.error ?? new Error(t.authError);
                 }
             }
             Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
@@ -432,20 +432,21 @@ function AuthScreen({ lang, onAuthed }: { lang: Language; onAuthed: () => void }
         }
         setLoading(true);
         try {
-                        const { error } = await supabase.auth.verifyOtp({
+            // The profile is created by the AuthProvider with this role.
+            const result = await signInAs({
+                role: 'partner',
                 email: email.trim(),
-                token: confirmCode.trim(),
-                type: 'signup',
+                run: () => supabase.auth.verifyOtp({ email: email.trim(), token: confirmCode.trim(), type: 'signup' }),
             });
-            if (error) throw error;
-            metaEvents.completeRegistration('partner');
-
-            const { data: userData } = await supabase.auth.getUser();
-            const uid = userData?.user?.id;
-            if (uid) {
-                // Create the partner profile only if none exists; never overwrite an existing role (P0-1).
-                await supabase.from('profiles').upsert({ id: uid, role: 'partner' }, { onConflict: 'id', ignoreDuplicates: true });
+            if (!result.ok) {
+                if (result.reason === 'wrongRole') {
+                    setErrorMsg('Bu hesab, müştəri kimi qeydiyyatdan keçib. Partnyor girişi üçün, ayrı hesab yaradın.');
+                    setLoading(false);
+                    return;
+                }
+                throw result.error ?? new Error(t.authError);
             }
+            metaEvents.completeRegistration('partner');
 
             Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
             onAuthed();
@@ -490,15 +491,23 @@ function AuthScreen({ lang, onAuthed }: { lang: Language; onAuthed: () => void }
         }
         setLoading(true);
         try {
-            const { error: verifyError } = await supabase.auth.verifyOtp({
+            const result = await signInAs({
+                role: 'partner',
                 email: email.trim(),
-                token: otpCode.trim(),
-                type: 'recovery',
+                run: async () => {
+                    const { error } = await supabase.auth.verifyOtp({ email: email.trim(), token: otpCode.trim(), type: 'recovery' });
+                    if (error) return { error };
+                    return supabase.auth.updateUser({ password: newPassword });
+                },
             });
-            if (verifyError) throw verifyError;
-
-            const { error: updateError } = await supabase.auth.updateUser({ password: newPassword });
-            if (updateError) throw updateError;
+            if (!result.ok) {
+                if (result.reason === 'wrongRole') {
+                    setErrorMsg('Bu hesab, müştəri kimi qeydiyyatdan keçib. Partnyor girişi üçün, ayrı hesab yaradın.');
+                    setLoading(false);
+                    return;
+                }
+                throw result.error ?? new Error(t.authError);
+            }
 
             Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
             onAuthed();
@@ -690,6 +699,7 @@ function ServiceForm({
     onCancel: () => void;
 }) {
     const t = PORTAL_TEXT[lang];
+    const { userId } = useAuth();
     const [title, setTitle] = useState(initial?.title || '');
     const [category, setCategory] = useState<CategoryFilter>((initial?.category as CategoryFilter) || 'venues');
     const [price, setPrice] = useState(initial?.price ? String(initial.price) : '');
@@ -808,8 +818,7 @@ function ServiceForm({
 
         setUploading(true);
         try {
-            const { data: ud } = await supabase.auth.getUser();
-            const ownerSeg = ud?.user?.id || 'anon'; // each partner gets their OWN folder — never shared by title
+            const ownerSeg = userId || 'anon'; // each partner gets their OWN folder — never shared by title
             const folderSlug = slugify(title);
             const uploaded: string[] = [];
             for (const asset of result.assets) {
@@ -873,8 +882,7 @@ function ServiceForm({
         }
         setSaving(true);
         try {
-            const { data: userData } = await supabase.auth.getUser();
-            const ownerId = userData?.user?.id;
+            const ownerId = userId ?? undefined;
             const priceNum = parseFloat(price.replace(',', '.').replace(/[^0-9.]/g, ''));
 
             const payload: any = {
@@ -1108,7 +1116,8 @@ const PR_T = {
     en: { tab: 'Requests', empty: 'No matching requests yet', emptySub: 'When customers send a package request, it will appear here.', max: 'Customer max', makeOffer: 'Make offer', yourOffer: 'Your offer', edit: 'Edit', withdraw: 'Withdraw', offered: 'Sent', accepted: '✓ Accepted', declined: 'Declined', title: 'Make an offer', price: 'Your price (AZN)', msg: 'Note (optional)', send: 'Send', cancel: 'Cancel' },
 };
 
-function Dashboard({ lang, onLogout, onClose }: { lang: Language; onLogout: () => void; onClose: () => void }) {
+function Dashboard({ lang, onClose }: { lang: Language; onClose: () => void }) {
+    const { userId, user } = useAuth();
     const insets = useSafeAreaInsets();
     const t = PORTAL_TEXT[lang];
     const [activeTab, setActiveTab] = useState<'services' | 'orders' | 'messages' | 'requests'>('services');
@@ -1137,10 +1146,7 @@ function Dashboard({ lang, onLogout, onClose }: { lang: Language; onLogout: () =
             loadReqItems();
         } catch (_e) { Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error); } finally { setOfferSaving(false); }
     };
-    const [userId, setUserId] = useState<string | null>(null);
     const [deletePassword, setDeletePassword] = useState('');
-    const [authProvider, setAuthProvider] = useState<string | null>(null);
-    useEffect(() => { supabase.auth.getUser().then(({ data }) => { setUserId(data?.user?.id ?? null); setAuthProvider((data?.user?.app_metadata?.provider as string) ?? null); }); }, []);
     const unreadMessages = useUnreadCount('partner', userId);
     const [services, setServices] = useState<PartnerService[]>([]);
     const [orders, setOrders] = useState<PartnerOrder[]>([]);
@@ -1164,10 +1170,8 @@ function Dashboard({ lang, onLogout, onClose }: { lang: Language; onLogout: () =
             const { granted, token } = await registerForPushNotificationsAsync();
             if (!granted) { setNotifStatus('denied'); return; }
             if (token) {
-                const { data: userData } = await supabase.auth.getUser();
-                const uid = userData?.user?.id;
-                if (uid) {
-                    await supabase.from('push_tokens').upsert({ user_id: uid, token, platform: Platform.OS }, { onConflict: 'token' });
+                if (userId) {
+                    await supabase.from('push_tokens').upsert({ user_id: userId, token, platform: Platform.OS }, { onConflict: 'token' });
                 }
             }
             await sendLocalTestNotification();
@@ -1180,23 +1184,19 @@ function Dashboard({ lang, onLogout, onClose }: { lang: Language; onLogout: () =
 
     const loadServices = useCallback(async () => {
         setLoading(true);
-        const { data: userData } = await supabase.auth.getUser();
-        const uid = userData?.user?.id;
-        if (!uid) { setServices([]); setLoading(false); return; }
-        const { data, error } = await supabase.from('service').select('*').eq('owner_id', uid).order('created_at', { ascending: false });
+        if (!userId) { setServices([]); setLoading(false); return; }
+        const { data, error } = await supabase.from('service').select('*').eq('owner_id', userId).order('created_at', { ascending: false });
         if (!error && data) setServices(data as PartnerService[]);
         setLoading(false);
-    }, []);
+    }, [userId]);
 
     const loadOrders = useCallback(async () => {
         setOrdersLoading(true);
-        const { data: userData } = await supabase.auth.getUser();
-        const uid = userData?.user?.id;
-        if (!uid) { setOrders([]); setOrdersLoading(false); return; }
-        const { data, error } = await supabase.from('orders').select('*').eq('service_owner_id', uid).order('created_at', { ascending: false });
+        if (!userId) { setOrders([]); setOrdersLoading(false); return; }
+        const { data, error } = await supabase.from('orders').select('*').eq('service_owner_id', userId).order('created_at', { ascending: false });
         if (!error && data) setOrders(data as PartnerOrder[]);
         setOrdersLoading(false);
-    }, []);
+    }, [userId]);
 
     useEffect(() => { loadServices(); loadOrders(); }, [loadServices, loadOrders]);
 
@@ -1261,9 +1261,8 @@ function Dashboard({ lang, onLogout, onClose }: { lang: Language; onLogout: () =
     const handleDeleteAccount = async () => {
         setDeletingAccount(true);
         try {
-            const { data: ud } = await supabase.auth.getUser();
-            const email = ud?.user?.email;
-            const provider = (ud?.user?.app_metadata?.provider as string) || authProvider;
+            const email = user?.email;
+            const provider = user?.provider;
             // Email/password accounts must re-enter their password. Apple/Google
             // accounts have no password, so the confirmation itself is enough.
             if (provider === 'email') {
@@ -1281,7 +1280,6 @@ function Dashboard({ lang, onLogout, onClose }: { lang: Language; onLogout: () =
             Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
             await supabase.auth.signOut();
             await signOutGoogle();
-            onLogout();
         } catch (e: any) {
             console.error('Delete account error:', e);
             if (e?.context) {
@@ -1326,7 +1324,7 @@ function Dashboard({ lang, onLogout, onClose }: { lang: Language; onLogout: () =
                     <IconButton icon="log-out" onPress={() => {
                         Alert.alert(t.logout, t.logoutConfirmMsg, [
                             { text: t.logoutNo, style: 'cancel' },
-                            { text: t.logoutYes, style: 'destructive', onPress: async () => { await unregisterPushTokenForUser(); await supabase.auth.signOut(); await signOutGoogle(); onLogout(); } },
+                            { text: t.logoutYes, style: 'destructive', onPress: async () => { await unregisterPushTokenForUser(); await supabase.auth.signOut(); await signOutGoogle(); } },
                         ]);
                     }} />
                     <IconButton icon="x" onPress={onClose} />
@@ -1574,7 +1572,7 @@ function Dashboard({ lang, onLogout, onClose }: { lang: Language; onLogout: () =
 
                         <Text style={[styles.confirmTitle, { marginTop: 24 }]}>{t.deleteAccount}</Text>
                         <Text style={styles.confirmMsg}>{t.deleteAccountDesc}</Text>
-                        {authProvider === 'email' && (
+                        {user?.provider === 'email' && (
                             <TextInput
                                 style={[styles.partnerInput, { marginTop: 12 }]}
                                 placeholder={t.deletePwPrompt}
@@ -1613,24 +1611,15 @@ function Dashboard({ lang, onLogout, onClose }: { lang: Language; onLogout: () =
 }
 
 export default function PartnerPortal({ lang, visible, onClose }: { lang: Language; visible: boolean; onClose: () => void }) {
-    const [session, setSession] = useState<any>(null);
-    const [checking, setChecking] = useState(true);
+    const auth = useAuth();
+    const inCabinet = auth.status === 'authed' && auth.role === 'partner';
+    // Session or role not known yet: neutral screen, no sign-in form, no cabinet.
+    const checking = auth.status === 'initializing' || auth.status === 'error';
     // Android draws the modal edge-to-edge: keep the sign-in screens clear of
     // the status bar and the navigation bar (the dashboard handles its own).
     const insets = useSafeAreaInsets();
     const isAndroid = Platform.OS === 'android';
-    const onAuthScreens = !session || checking;
-
-    useEffect(() => {
-        supabase.auth.getSession().then(({ data }) => {
-            setSession(data.session);
-            setChecking(false);
-        });
-        const { data: listener } = supabase.auth.onAuthStateChange((_event, newSession) => {
-            setSession(newSession);
-        });
-        return () => { listener.subscription.unsubscribe(); };
-    }, []);
+    const onAuthScreens = !inCabinet;
 
     return (
         <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
@@ -1639,9 +1628,14 @@ export default function PartnerPortal({ lang, visible, onClose }: { lang: Langua
                     <IconButton icon="x" onPress={onClose} style={[styles.rootCloseBtn, isAndroid && { top: insets.top + 12 }]} />
                 )}
                 {checking ? (
-                    <ActivityIndicator color="#D4AF37" style={{ marginTop: 60 }} />
-                ) : session ? (
-                    <Dashboard lang={lang} onLogout={() => setSession(null)} onClose={onClose} />
+                    <View>
+                        <ActivityIndicator color="#D4AF37" style={{ marginTop: 60 }} />
+                        {auth.status === 'error' && auth.userId && (
+                            <IconButton icon="log-out" onPress={async () => { await unregisterPushTokenForUser(); await supabase.auth.signOut(); await signOutGoogle(); }} style={{ alignSelf: 'center', marginTop: 24 }} />
+                        )}
+                    </View>
+                ) : inCabinet ? (
+                    <Dashboard key={auth.userId} lang={lang} onClose={onClose} />
                 ) : (
                     <AuthScreen lang={lang} onAuthed={() => { /* session listener updates state */ }} />
                 )}

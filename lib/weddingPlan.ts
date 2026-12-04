@@ -5,10 +5,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from './supabase';
+import { useAuth } from './auth/AuthProvider';
 import type { CategoryFilter, Language } from '@/app/(tabs)/index';
 
 const DATE_KEY = 'toyolsun.weddingDate';
 const DONE_KEY = 'toyolsun.checklistDone';
+const OWNER_KEY = 'toyolsun.plan.owner'; // whose account plan the phone copy holds
 
 export interface ChecklistItem {
     key: string;
@@ -66,10 +68,22 @@ export function useWeddingPlan() {
     const [ready, setReady] = useState(false);
     const userIdRef = useRef<string | null>(null);
 
+    const auth = useAuth();
+    const personId = auth.userId;
+    const accountId = auth.status === 'authed' ? auth.userId : null;
+    // Until the session is confirmed we don't know that someone has left.
+    const personKnown = personId !== null || auth.status === 'guest';
+
     useEffect(() => {
         let alive = true;
+        userIdRef.current = accountId;
         const load = async (userId: string | null) => {
-            userIdRef.current = userId;
+            const owner = await AsyncStorage.getItem(OWNER_KEY);
+            if (personKnown && owner && owner !== personId) {
+                await AsyncStorage.multiRemove([DATE_KEY, DONE_KEY, OWNER_KEY]);
+                if (alive) { setWeddingDateState(null); setDone([]); }
+            }
+            if (userId) await AsyncStorage.setItem(OWNER_KEY, userId);
             const local = await readLocal();
             let date = local.date;
             let doneKeys = local.done;
@@ -98,17 +112,9 @@ export function useWeddingPlan() {
             AsyncStorage.multiSet([[DATE_KEY, date ?? ''], [DONE_KEY, JSON.stringify(doneKeys)]]).catch(() => {});
         };
 
-        supabase.auth.getSession().then(({ data }) => load(data.session?.user?.id ?? null));
-        const { data: sub } = supabase.auth.onAuthStateChange((event, session) => {
-            if (event === 'SIGNED_IN') load(session?.user?.id ?? null);
-            if (event === 'SIGNED_OUT' && userIdRef.current) {
-                userIdRef.current = null;
-                AsyncStorage.multiRemove([DATE_KEY, DONE_KEY]).catch(() => {});
-                if (alive) { setWeddingDateState(null); setDone([]); }
-            }
-        });
-        return () => { alive = false; sub.subscription.unsubscribe(); };
-    }, []);
+        load(accountId).catch(e => console.warn('Wedding plan not loaded:', e));
+        return () => { alive = false; };
+    }, [personId, accountId, personKnown]);
 
     const setWeddingDate = useCallback((day: string | null) => {
         setWeddingDateState(day);

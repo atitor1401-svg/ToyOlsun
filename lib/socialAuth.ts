@@ -7,6 +7,7 @@ import { Platform } from 'react-native';
 import { isRunningInExpoGo } from 'expo';
 import { supabase } from './supabase';
 import { metaEvents } from './metaEvents';
+import type { SignInOptions, SignInResult } from './auth/AuthProvider';
 
 // OAuth client IDs from Google Cloud project "toyolsun" (public, not secrets).
 // The web ID is what Supabase checks the token against; the iOS ID is the
@@ -44,36 +45,24 @@ let googleConfigured = false;
 
 export type AuthRole = 'customer' | 'partner';
 
-// After a social sign-in: keep customer and partner accounts apart (same rule
-// as e-mail login), create the profile with the right role the first time,
-// and report the sign-up to Meta.
-async function finishSignIn(role: AuthRole, fullName: string, method: 'apple' | 'google'): Promise<SocialResult> {
-    const { data: userData } = await supabase.auth.getUser();
-    const uid = userData?.user?.id;
-    if (!uid) return { ok: false, reason: 'error' };
+type SignInAs = (options: SignInOptions) => Promise<SignInResult>;
 
-    const { data: profile } = await supabase.from('profiles').select('role').eq('id', uid).maybeSingle();
-    if (profile && profile.role !== role) {
-        await supabase.auth.signOut();
-        return { ok: false, reason: 'wrongRole' };
+// Social sign-in goes through the AuthProvider, which keeps customer and
+// partner accounts apart (same rule as e-mail login) and creates the profile
+// with the chosen role the first time. Here we only report the sign-up to Meta.
+async function finishSignIn(
+    signInAs: SignInAs, role: AuthRole, fullName: string, method: 'apple' | 'google', run: SignInOptions['run'],
+): Promise<SocialResult> {
+    const result = await signInAs({ role, fullName: fullName || null, run });
+    if (result.ok) {
+        if (result.createdProfile) metaEvents.completeRegistration(role, method);
+        return { ok: true };
     }
-    if (!profile) {
-        // Insert only if no profile exists; never overwrite an existing role (P0-1).
-        const { error } = await supabase.from('profiles').upsert({
-            id: uid,
-            role,
-            full_name: fullName || null,
-        }, { onConflict: 'id', ignoreDuplicates: true });
-        if (error) return { ok: false, reason: 'error', message: error.message };
-        metaEvents.completeRegistration(role, method);
-        // The home screen checked the role before this row existed; a token
-        // refresh makes it look again and show the right account.
-        await supabase.auth.refreshSession();
-    }
-    return { ok: true };
+    if (result.reason === 'wrongRole') return { ok: false, reason: 'wrongRole' };
+    return { ok: false, reason: 'error', message: result.error?.message };
 }
 
-export async function signInWithApple(role: AuthRole): Promise<SocialResult> {
+export async function signInWithApple(role: AuthRole, signInAs: SignInAs): Promise<SocialResult> {
     const Apple = loadApple();
     if (!Apple) return { ok: false, reason: 'error' };
     try {
@@ -84,22 +73,19 @@ export async function signInWithApple(role: AuthRole): Promise<SocialResult> {
             ],
         });
         if (!credential.identityToken) return { ok: false, reason: 'error' };
-        const { error } = await supabase.auth.signInWithIdToken({
-            provider: 'apple',
-            token: credential.identityToken,
-        });
-        if (error) return { ok: false, reason: 'error', message: error.message };
+        const token = credential.identityToken;
         // Apple sends the name only on the very first sign-in.
         const name = [credential.fullName?.givenName, credential.fullName?.familyName]
             .filter(Boolean).join(' ');
-        return await finishSignIn(role, name, 'apple');
+        return await finishSignIn(signInAs, role, name, 'apple',
+            () => supabase.auth.signInWithIdToken({ provider: 'apple', token }));
     } catch (e: any) {
         if (e?.code === 'ERR_REQUEST_CANCELED') return { ok: false, cancelled: true };
         return { ok: false, reason: 'error', message: e?.message };
     }
 }
 
-export async function signInWithGoogle(role: AuthRole): Promise<SocialResult> {
+export async function signInWithGoogle(role: AuthRole, signInAs: SignInAs): Promise<SocialResult> {
     const G = loadGoogle();
     if (!G) return { ok: false, reason: 'error' };
     const { GoogleSignin, isSuccessResponse, isErrorWithCode, statusCodes } = G;
@@ -113,9 +99,8 @@ export async function signInWithGoogle(role: AuthRole): Promise<SocialResult> {
         if (!isSuccessResponse(response)) return { ok: false, cancelled: true };
         const idToken = response.data.idToken;
         if (!idToken) return { ok: false, reason: 'error' };
-        const { error } = await supabase.auth.signInWithIdToken({ provider: 'google', token: idToken });
-        if (error) return { ok: false, reason: 'error', message: error.message };
-        return await finishSignIn(role, response.data.user.name ?? '', 'google');
+        return await finishSignIn(signInAs, role, response.data.user.name ?? '', 'google',
+            () => supabase.auth.signInWithIdToken({ provider: 'google', token: idToken }));
     } catch (e: any) {
         if (isErrorWithCode(e) && (e.code === statusCodes.SIGN_IN_CANCELLED || e.code === statusCodes.IN_PROGRESS)) {
             return { ok: false, cancelled: true };
