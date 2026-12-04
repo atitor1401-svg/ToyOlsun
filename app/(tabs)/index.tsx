@@ -46,6 +46,7 @@ import ChatThread from '@/components/chat/ChatThread';
 import { useRememberedCovers } from '@/lib/coverCache';
 import { thumbOf } from '@/lib/imageThumb';
 import { useAuth } from '@/lib/auth/AuthProvider';
+import { SERVICE_COLUMNS } from '@/lib/serviceColumns';
 import { usePushNavigation } from '@/lib/usePushNavigation';
 import type { PortalTarget } from '@/lib/pushRoute';
 
@@ -96,7 +97,6 @@ export interface ServiceItem {
     description?: string;
     capacity?: string;
     images?: string[];
-    telegram_chat_id?: string;
     owner_id?: string;
     promo_active?: boolean;
 }
@@ -592,8 +592,8 @@ export default function LuxuryApp() {
     const [refreshing, setRefreshing] = useState<boolean>(false);
     const onRefresh = useCallback(() => {
         setRefreshing(true);
-        supabase.from('service').select('*').eq('status', 'approved').then(({ data, error }) => {
-            if (data && !error) { setServices(data as ServiceItem[]); setLoadError(false); }
+        supabase.from('service').select(SERVICE_COLUMNS).eq('status', 'approved').then(({ data, error }) => {
+            if (data && !error) { setServices(data as unknown as ServiceItem[]); setLoadError(false); }
             setRefreshing(false);
         });
     }, []);
@@ -709,11 +709,11 @@ export default function LuxuryApp() {
     setTimeout(() => reject(new Error('timeout')), 8000)
 );
 const { data, error } = await Promise.race([
-    supabase.from('service').select('*').eq('status', 'approved'),
+    supabase.from('service').select(SERVICE_COLUMNS).eq('status', 'approved'),
     timeoutPromise
 ]) as any;
             if (data && !error) {
-                setServices(data as ServiceItem[]);
+                setServices(data as unknown as ServiceItem[]);
                 setLoadError(false);
                 // Preload which services have ready videos so the tiles show instantly.
                 supabase.from('service_video').select('id,service_id,thumbnail_url').eq('status', 'ready')
@@ -891,7 +891,6 @@ const sendToTelegram = async (promo: PromoState | null, items: ServiceItem[]): P
                     title: item.title,
                     category: item.category,
                     price: item.price,
-                    telegram_chat_id: item.telegram_chat_id,
                 })),
                 totalEstimate: items.reduce((sum, item) => sum + lineFinal(item, promo), 0),
                 lang,
@@ -1418,9 +1417,9 @@ const sendToTelegram = async (promo: PromoState | null, items: ServiceItem[]): P
                                 onPress={() => {
                                     setLoadingServices(true);
                                     setLoadError(false);
-                                    supabase.from('service').select('*').eq('status', 'approved').then(({ data, error }) => {
+                                    supabase.from('service').select(SERVICE_COLUMNS).eq('status', 'approved').then(({ data, error }) => {
                                         if (data && !error) {
-                                            setServices(data as ServiceItem[]);
+                                            setServices(data as unknown as ServiceItem[]);
                                             setLoadError(false);
                                         } else {
                                             setLoadError(true);

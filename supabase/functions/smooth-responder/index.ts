@@ -1,5 +1,8 @@
 // Edge Function "smooth-responder" (named delete-account in the dashboard).
-// Deletes the signed-in user: their services + images, then the auth user.
+// Deletes the signed-in user: all database data in one transaction
+// (delete_account_data), then the auth user, then the queued files in R2 and
+// Storage (what fails stays queued and is retried by push-worker). Calling it
+// again after a failure is safe.
 // For Sign in with Apple users the app also sends a fresh Apple authorization
 // code; we trade it for a refresh token and revoke it, as Apple requires when
 // an account is deleted (App Store guideline 5.1.1(v)).
@@ -8,6 +11,7 @@
 // Without them the revoke step is skipped and deletion still works.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { importPKCS8, SignJWT } from "https://esm.sh/jose@5.9.6";
+import { processDeletionJobs } from "../_shared/deletionJobs.ts";
 
 const APPLE_CLIENT_ID = "com.ibo96.ToyOlsun";
 
@@ -103,28 +107,21 @@ Deno.serve(async (req) => {
       Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "",
     );
 
-    const { data: services, error: servicesError } = await supabaseAdmin
-      .from("service")
-      .select("id, images")
-      .eq("owner_id", userId);
-
-    if (!servicesError && services) {
-      const filePaths: string[] = [];
-      const marker = "/object/public/images/";
-      for (const svc of services) {
-        const images: string[] = svc.images || [];
-        for (const url of images) {
-          const idx = url.indexOf(marker);
-          if (idx !== -1) filePaths.push(url.slice(idx + marker.length));
-        }
-      }
-      if (filePaths.length > 0) await supabaseAdmin.storage.from("images").remove(filePaths);
+    // Nothing is removed unless all of it can be.
+    const { error: dataError } = await supabaseAdmin.rpc("delete_account_data", { p_user: userId });
+    if (dataError) {
+      console.error("delete_account_data:", dataError.message);
+      return json({ error: dataError.message }, 500);
     }
-
-    await supabaseAdmin.from("service").delete().eq("owner_id", userId);
 
     const { error: deleteError } = await supabaseAdmin.auth.admin.deleteUser(userId);
     if (deleteError) return json({ error: deleteError.message }, 500);
+
+    try {
+      console.log("files:", JSON.stringify(await processDeletionJobs(supabaseAdmin, userId)));
+    } catch (e) {
+      console.error("files stay queued:", String(e));
+    }
 
     return json({ success: true, appleRevoke });
   } catch (e) {

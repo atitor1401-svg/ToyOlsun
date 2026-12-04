@@ -47,6 +47,49 @@ async function sendTelegram(token: string | undefined, chatId: string | undefine
   return false;
 }
 
+const MAX_CART = 30;
+
+async function rest(path: string, init: RequestInit = {}): Promise<Response | null> {
+  const baseUrl = Deno.env.get('SUPABASE_URL');
+  const key = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+  if (!baseUrl || !key) return null;
+  return fetch(`${baseUrl}/rest/v1/${path}`, {
+    ...init, headers: { apikey: key, Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+  });
+}
+
+// Spam protection: per sender address and overall. If the check itself is
+// unavailable the order goes through — a real order must never be lost. A
+// refused order stays in the app's queue and is sent later.
+async function withinLimit(key: string, max: number, windowSeconds: number): Promise<boolean> {
+  try {
+    const res = await rest('rpc/check_rate_limit', {
+      method: 'POST', body: JSON.stringify({ p_key: key, p_max: max, p_window_seconds: windowSeconds }),
+    });
+    if (!res?.ok) { console.error('Rate limit unavailable:', res?.status); return true; }
+    return (await res.json()) !== false;
+  } catch (e) {
+    console.error('Rate limit unavailable:', (e as Error).message);
+    return true;
+  }
+}
+
+// Partner chat ids come from the database, never from the caller (otherwise
+// anyone could make the bot message any chat).
+async function partnerChats(cart: any[]): Promise<Map<string, string>> {
+  const ids = cart.map((i: any) => String(i?.id ?? '')).filter((id: string) => /^\d+$/.test(id));
+  if (ids.length === 0) return new Map();
+  try {
+    const res = await rest(`service?select=id,telegram_chat_id&status=eq.approved&id=in.(${ids.join(',')})`);
+    if (!res?.ok) return new Map();
+    const rows: { id: number; telegram_chat_id: string | null }[] = await res.json();
+    return new Map(rows.filter((r) => r.telegram_chat_id).map((r) => [String(r.id), String(r.telegram_chat_id)]));
+  } catch (e) {
+    console.error('Partner chat lookup failed:', (e as Error).message);
+    return new Map();
+  }
+}
+
 interface PromoInfo { code: string; percent: number; eligible: Set<string> }
 
 // Re-checks the promo code and which services have the promo switched on, so
@@ -85,6 +128,13 @@ serve(async (req) => {
 
   try {
     const { fullName, phone, eventDate, guests, cart, totalEstimate, lang, orderRef, promoCode } = await req.json();
+    const reply = (body: unknown, status: number) =>
+      new Response(JSON.stringify(body), { status, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
+    if (!Array.isArray(cart) || cart.length === 0 || cart.length > MAX_CART) return reply({ success: false, error: 'invalid cart' }, 400);
+    const sender = (req.headers.get('x-forwarded-for') || 'unknown').split(',')[0].trim().slice(0, 60);
+    if (!(await withinLimit(`order:ip:${sender}`, 30, 600)) || !(await withinLimit('order:all', 300, 3600))) {
+      return reply({ success: false, error: 'too many requests' }, 429);
+    }
     const promo = await resolvePromo(promoCode, cart);
     const isPromoItem = (i: any) => !!promo && promo.eligible.has(String(i?.id));
 
@@ -106,14 +156,16 @@ serve(async (req) => {
 
     // Partner notifications are best-effort and must never make the whole
     // call fail (the admin message above is already delivered).
-    await Promise.all((cart || []).map(async (item: any) => {
-      if (!item.telegram_chat_id) return;
+    const chats = await partnerChats(cart);
+    await Promise.all(cart.map(async (item: any) => {
+      const chatId = chats.get(String(item?.id));
+      if (!chatId) return;
       const basePrice = item.category === 'venues' ? item.price * guests : item.price;
       const promoItem = isPromoItem(item);
       const finalPrice = promoItem ? Math.round(basePrice * (100 - promo!.percent) / 100) : basePrice;
       const vendorPromo = promoItem ? `\n🎟 Promo: ${promo!.code} (−${promo!.percent}%)` : '';
       const vendorText = `🎊 YENİ SİFARİŞ!\n\n👤 ${fullName || 'Qeyd edilməyib'}\n📞 ${phone || 'Qeyd edilməyib'}\n📅 ${eventDate}\n👥 ${guests} qonaq\n💰 ${finalPrice} AZN${vendorPromo}\n\n✅ Xidmət: ${item.title}`;
-      await sendTelegram(TELEGRAM_TOKEN, String(item.telegram_chat_id), vendorText);
+      await sendTelegram(TELEGRAM_TOKEN, chatId, vendorText);
     }));
 
     return new Response(

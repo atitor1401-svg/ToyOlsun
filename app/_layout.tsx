@@ -20,9 +20,9 @@ SplashScreen.preventAutoHideAsync().catch(() => {});
 Sentry.init({
   dsn: 'https://83214329125c99254d7f8a563e3deaaa@o4512069923307520.ingest.de.sentry.io/4512069926912080',
 
-  // Adds more context data to events (IP address, cookies, user, etc.)
+  // No IP address, cookies or user data is attached to events.
   // For more information, visit: https://docs.sentry.io/platforms/react-native/data-management/data-collected/
-  sendDefaultPii: true,
+  sendDefaultPii: false,
 
   // Enable Logs
   enableLogs: true,

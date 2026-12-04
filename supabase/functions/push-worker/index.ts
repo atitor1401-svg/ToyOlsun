@@ -3,6 +3,7 @@
 // caller must present the service_role key (database trigger / schedule).
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
+import { processDeletionJobs } from "../_shared/deletionJobs.ts";
 import { BATCH, buildMessages, chunk, nextState, readReceipt, readTickets, type Notification, type Outcome } from "./logic.ts";
 
 const EXPO = 'https://exp.host/--/api/v2/push';
@@ -123,7 +124,11 @@ serve(async (req) => {
         }
       }
     }
-    return json({ processed, receipts: await checkReceipts(db) });
+    const receipts = await checkReceipts(db);
+    // Retries files of deleted accounts and videos.
+    let files: unknown = null;
+    try { files = await processDeletionJobs(db); } catch (e) { console.error('file deletion failed:', e); }
+    return json({ processed, receipts, files });
   } catch (error) {
     console.error('push-worker failed:', error);
     return json({ error: String((error as any)?.message ?? error), processed }, 500);

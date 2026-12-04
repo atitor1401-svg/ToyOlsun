@@ -23,6 +23,12 @@ enabled = true
 verify_jwt = false
 entrypoint = "./functions/push-worker/index.ts"
 
+[functions.telegram-webhook]
+enabled = true
+# Called by Telegram and the database; both are checked with shared secrets.
+verify_jwt = false
+entrypoint = "./functions/telegram-webhook/index.ts"
+
 [functions.partner-apply]
 enabled = true
 # Public partner sign-up form (toyolsun.world/partnyor) → Telegram. No login.

@@ -13,6 +13,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 import { decode } from 'base64-arraybuffer';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '@/lib/auth/AuthProvider';
+import { SERVICE_COLUMNS } from '@/lib/serviceColumns';
 import { syncPushToken, sendLocalTestNotification, getNotificationPermissionStatus } from '../../lib/notifications';
 import type { PortalTarget } from '@/lib/pushRoute';
 import { uploadServiceVideo, deleteServiceVideo, getServiceVideos, localVideoThumb, MAX_VIDEO_SIZE } from '../../lib/videoUpload';
@@ -1209,8 +1210,8 @@ function Dashboard({ lang, onClose, target }: { lang: Language; onClose: () => v
     const loadServices = useCallback(async () => {
         setLoading(true);
         if (!userId) { setServices([]); setLoading(false); return; }
-        const { data, error } = await supabase.from('service').select('*').eq('owner_id', userId).order('created_at', { ascending: false });
-        if (!error && data) setServices(data as PartnerService[]);
+        const { data, error } = await supabase.from('service').select(SERVICE_COLUMNS).eq('owner_id', userId).order('created_at', { ascending: false });
+        if (!error && data) setServices(data as unknown as PartnerService[]);
         setLoading(false);
     }, [userId]);
 
