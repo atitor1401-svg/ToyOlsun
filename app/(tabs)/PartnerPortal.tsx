@@ -443,7 +443,8 @@ function AuthScreen({ lang, onAuthed }: { lang: Language; onAuthed: () => void }
             const { data: userData } = await supabase.auth.getUser();
             const uid = userData?.user?.id;
             if (uid) {
-                await supabase.from('profiles').upsert({ id: uid, role: 'partner' });
+                // Create the partner profile only if none exists; never overwrite an existing role (P0-1).
+                await supabase.from('profiles').upsert({ id: uid, role: 'partner' }, { onConflict: 'id', ignoreDuplicates: true });
             }
 
             Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);

@@ -58,11 +58,12 @@ async function finishSignIn(role: AuthRole, fullName: string, method: 'apple' | 
         return { ok: false, reason: 'wrongRole' };
     }
     if (!profile) {
-        const { error } = await supabase.from('profiles').insert({
+        // Insert only if no profile exists; never overwrite an existing role (P0-1).
+        const { error } = await supabase.from('profiles').upsert({
             id: uid,
             role,
             full_name: fullName || null,
-        });
+        }, { onConflict: 'id', ignoreDuplicates: true });
         if (error) return { ok: false, reason: 'error', message: error.message };
         metaEvents.completeRegistration(role, method);
         // The home screen checked the role before this row existed; a token

@@ -237,12 +237,13 @@ function CustomerAuthScreen({ lang, onAuthed }: { lang: Language; onAuthed: () =
             const { data: userData } = await supabase.auth.getUser();
             const uid = userData?.user?.id;
             if (uid) {
-                await supabase.from('profiles').insert({
+                // Create the customer profile only if none exists; never overwrite an existing role (P0-1).
+                await supabase.from('profiles').upsert({
                     id: uid,
                     role: 'customer',
                     full_name: fullName.trim(),
                     phone: phone.trim(),
-                });
+                }, { onConflict: 'id', ignoreDuplicates: true });
                 // The home screen checked the role before this row existed and
                 // took the new user for a partner; a token refresh makes it look again.
                 await supabase.auth.refreshSession();
