@@ -58,7 +58,7 @@ export function createOrderTelegramQueue(deps: QueueDeps) {
                 const next = fn(await readQueue());
                 await storage.setItem(QUEUE_KEY, JSON.stringify(next));
             })
-            .catch(() => {});
+            .catch((e: unknown) => console.warn('orderTelegramQueue:', e));
         return chain;
     };
 

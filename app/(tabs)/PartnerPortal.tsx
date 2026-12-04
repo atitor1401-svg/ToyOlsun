@@ -39,6 +39,7 @@ import ConversationList from '@/components/chat/ConversationList';
 import { CHAT_TEXT } from '@/components/chat/chatText';
 import PartnerStats from '@/components/partner/PartnerStats';
 import BusyDaysEditor from '@/components/calendar/BusyDaysEditor';
+import { openLink } from '@/lib/openLink';
 // ---------- Category tags (kept in sync with index.tsx) ----------
 const CATEGORY_TAGS: Record<string, { id: string; az: string; ru: string; en: string }[]> = {
     venues: [
@@ -668,7 +669,7 @@ function AuthScreen({ lang, onAuthed }: { lang: Language; onAuthed: () => void }
                             {t.privacyAgreePrefix}{' '}
                             <Text
                                 style={{ color: '#D4AF37', textDecorationLine: 'underline' }}
-                                onPress={() => Linking.openURL('https://atitor1401-svg.github.io/ToyOlsun/index.html')}
+                                onPress={() => openLink('https://atitor1401-svg.github.io/ToyOlsun/index.html')}
                             >
                                 {t.privacyPolicyLink}
                             </Text>
@@ -873,7 +874,7 @@ function ServiceForm({
             if (idx !== -1) {
                 const path = url.slice(idx + marker.length);
                 // remove the full image and its thumbnail together
-                supabase.storage.from('images').remove([path, path.replace(/\.jpg$/i, '_t.jpg')]).catch(() => {});
+                supabase.storage.from('images').remove([path, path.replace(/\.jpg$/i, '_t.jpg')]).catch((e: unknown) => console.warn('PartnerPortal:', e));
             }
         } catch {
             // Non-fatal: image is removed from the form either way

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { Image, Linking, StyleSheet, TouchableOpacity, View } from 'react-native';
+import { Image,  StyleSheet, TouchableOpacity, View } from 'react-native';
 import { supabase } from '@/lib/supabase';
+import { openLink } from '@/lib/openLink';
 
 export function AdBanner() {
     const [banner, setBanner] = useState<{ id: string; image_url: string; link_url: string | null } | null>(null);
@@ -28,7 +29,7 @@ export function AdBanner() {
     return (
         <View style={styles.adBannerWrap}>
             {banner.link_url ? (
-                <TouchableOpacity activeOpacity={0.85} onPress={() => Linking.openURL(banner.link_url!)}>
+                <TouchableOpacity activeOpacity={0.85} onPress={() => openLink(banner.link_url!)}>
                     {content}
                 </TouchableOpacity>
             ) : content}

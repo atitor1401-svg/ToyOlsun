@@ -96,12 +96,12 @@ export function useWeddingPlan() {
                 const remoteDone = (rows || []).map(r => String(r.item_key));
                 // Account date wins; if the account has none yet, keep the phone's and upload it.
                 if (profile?.wedding_date) date = String(profile.wedding_date);
-                else if (date) supabase.from('profiles').update({ wedding_date: date }).eq('id', userId).then(() => {}, () => {});
+                else if (date) supabase.from('profiles').update({ wedding_date: date }).eq('id', userId).then((r: any) => { if (r?.error) console.warn('weddingPlan: not saved:', r.error.message); }, (e: unknown) => console.warn('weddingPlan:', e));
                 const missing = doneKeys.filter(k => !remoteDone.includes(k));
                 if (missing.length) {
                     supabase.from('checklist_items')
                         .upsert(missing.map(k => ({ user_id: userId, item_key: k })), { onConflict: 'user_id,item_key', ignoreDuplicates: true })
-                        .then(() => {}, () => {});
+                        .then((r: any) => { if (r?.error) console.warn('weddingPlan: not saved:', r.error.message); }, (e: unknown) => console.warn('weddingPlan:', e));
                 }
                 doneKeys = Array.from(new Set([...doneKeys, ...remoteDone]));
             }
@@ -109,7 +109,7 @@ export function useWeddingPlan() {
             setWeddingDateState(date);
             setDone(doneKeys);
             setReady(true);
-            AsyncStorage.multiSet([[DATE_KEY, date ?? ''], [DONE_KEY, JSON.stringify(doneKeys)]]).catch(() => {});
+            AsyncStorage.multiSet([[DATE_KEY, date ?? ''], [DONE_KEY, JSON.stringify(doneKeys)]]).catch((e: unknown) => console.warn('weddingPlan:', e));
         };
 
         load(accountId).catch(e => console.warn('Wedding plan not loaded:', e));
@@ -118,22 +118,22 @@ export function useWeddingPlan() {
 
     const setWeddingDate = useCallback((day: string | null) => {
         setWeddingDateState(day);
-        AsyncStorage.setItem(DATE_KEY, day ?? '').catch(() => {});
+        AsyncStorage.setItem(DATE_KEY, day ?? '').catch((e: unknown) => console.warn('weddingPlan:', e));
         const userId = userIdRef.current;
-        if (userId) supabase.from('profiles').update({ wedding_date: day }).eq('id', userId).then(() => {}, () => {});
+        if (userId) supabase.from('profiles').update({ wedding_date: day }).eq('id', userId).then((r: any) => { if (r?.error) console.warn('weddingPlan: not saved:', r.error.message); }, (e: unknown) => console.warn('weddingPlan:', e));
     }, []);
 
     const toggleItem = useCallback((key: string) => {
         setDone(prev => {
             const marking = !prev.includes(key);
             const next = marking ? [...prev, key] : prev.filter(k => k !== key);
-            AsyncStorage.setItem(DONE_KEY, JSON.stringify(next)).catch(() => {});
+            AsyncStorage.setItem(DONE_KEY, JSON.stringify(next)).catch((e: unknown) => console.warn('weddingPlan:', e));
             const userId = userIdRef.current;
             if (userId) {
                 const req = marking
                     ? supabase.from('checklist_items').upsert({ user_id: userId, item_key: key }, { onConflict: 'user_id,item_key', ignoreDuplicates: true })
                     : supabase.from('checklist_items').delete().eq('user_id', userId).eq('item_key', key);
-                req.then(() => {}, () => {});
+                req.then((r: any) => { if (r?.error) console.warn('weddingPlan: not saved:', r.error.message); }, (e: unknown) => console.warn('weddingPlan:', e));
             }
             return next;
         });

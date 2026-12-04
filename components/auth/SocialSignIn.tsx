@@ -7,7 +7,7 @@
 // - Google (branding guidelines): white button, #747775 1px border,
 //   full-colour "G" logo, #1F1F1F text, "Continue with Google".
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, Image, Linking, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Image,  StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import type { Language } from '@/app/(tabs)/index';
 import {
@@ -18,6 +18,7 @@ import {
     signInWithGoogle,
 } from '@/lib/socialAuth';
 import { useAuth } from '@/lib/auth/AuthProvider';
+import { openLink } from '@/lib/openLink';
 
 const PRIVACY_URL = 'https://atitor1401-svg.github.io/ToyOlsun/index.html';
 
@@ -155,7 +156,7 @@ export default function SocialSignIn({ lang, role, disabled, onAuthed }: Props) 
 
             <Text style={styles.consent}>
                 {t.consentPrefix}
-                <Text style={styles.consentLink} onPress={() => Linking.openURL(PRIVACY_URL)}>{t.consentLink}</Text>
+                <Text style={styles.consentLink} onPress={() => openLink(PRIVACY_URL)}>{t.consentLink}</Text>
                 {t.consentSuffix}
             </Text>
         </View>

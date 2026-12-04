@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import {
     StyleSheet, Text, View, TextInput, TouchableOpacity,
-        ScrollView, FlatList, StatusBar, Modal, Platform, Linking,
+        ScrollView, FlatList, StatusBar, Modal, Platform, 
     PanResponder, Animated, KeyboardAvoidingView, AppState, Share
 } from 'react-native';
 import * as Haptics from 'expo-haptics';
@@ -67,6 +67,7 @@ import { planFor, type PlanCategory, type PlanStep } from '@/components/smeta/pl
 
 import { premiumStyles } from '@/lib/typography';
 import { scaled, isShortScreen } from '@/lib/responsive';
+import { openLink } from '@/lib/openLink';
 interface Review {
   id: string;
   service_id: string;
@@ -1566,7 +1567,7 @@ const sendToTelegram = async (promo: PromoState | null, items: ServiceItem[]): P
                                     Şəxsi məlumatlarımın işlənməsinə razıyam.{' '}
                                     <Text 
                                         style={{ color: '#D4AF37', textDecorationLine: 'underline' }}
-                                        onPress={() => Linking.openURL('https://atitor1401-svg.github.io/ToyOlsun/index.html')}
+                                        onPress={() => openLink('https://atitor1401-svg.github.io/ToyOlsun/index.html')}
                                     >
                                         Məxfilik Siyasəti
                                     </Text>
@@ -1645,14 +1646,14 @@ const sendToTelegram = async (promo: PromoState | null, items: ServiceItem[]): P
                             fullWidth
                             icon="message-circle"
                             style={[styles.whatsappBtn, { marginBottom: 10 }]}
-                            onPress={() => Linking.openURL('https://wa.me/994502503171')}
+                            onPress={() => openLink('https://wa.me/994502503171')}
                         />
                         <Button
                             label={t.callProducer}
                             variant="primary"
                             fullWidth
                             icon="phone"
-                            onPress={() => Linking.openURL('tel:+994502503171')}
+                            onPress={() => openLink('tel:+994502503171')}
                         />
                     </View>
                     <View style={styles.conciergeServicesList}>
@@ -1778,7 +1779,7 @@ const sendToTelegram = async (promo: PromoState | null, items: ServiceItem[]): P
                                     if (!phone) return null;
                                     const open = (url: string) => {
                                         Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                                        Linking.openURL(url).catch(() => {});
+                                        openLink(url).catch((e: unknown) => console.warn('index:', e));
                                     };
                                     return (
                                         <View style={styles.contactRow}>

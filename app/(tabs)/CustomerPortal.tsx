@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import {
     StyleSheet, Text, View, TextInput, TouchableOpacity,
     ScrollView, Modal, Platform, ActivityIndicator,
-    KeyboardAvoidingView, Alert, Linking,
+    KeyboardAvoidingView, Alert, 
 } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -32,6 +32,7 @@ import type { Language } from './index';
 import { premiumStyles } from '@/lib/typography';
 import { scaled } from '@/lib/responsive';
 import AuthHero from '@/components/ui/AuthHero';
+import { openLink } from '@/lib/openLink';
 // ---------- Simple client-side profanity filter ----------
 // The list is intentionally kept empty here; the user will supply the actual words.
 const BANNED_WORDS: string[] = [
@@ -644,7 +645,7 @@ function CustomerDashboard({ lang, onClose, target }: { lang: Language; onClose:
                                                             </View>
                                                             {!!o.message && <Text style={styles.offerMsg} numberOfLines={2}>{o.message}</Text>}
                                                             {!!o.service?.phone && (
-                                                                <TouchableOpacity onPress={() => Linking.openURL(`tel:${o.service!.phone}`)} style={{ marginTop: 4 }}>
+                                                                <TouchableOpacity onPress={() => openLink(`tel:${o.service!.phone}`)} style={{ marginTop: 4 }}>
                                                                     <Text style={styles.offerCall}>📞 {o.service.phone}</Text>
                                                                 </TouchableOpacity>
                                                             )}

@@ -6,7 +6,7 @@
 // Each banner is shown once per phone; dismissed ids are kept in AsyncStorage.
 // Any failure (no table yet, offline) simply shows nothing.
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Linking, Modal, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import {  Modal, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Image } from 'expo-image';
 import { Feather } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
@@ -15,6 +15,7 @@ import { supabase } from '@/lib/supabase';
 import { Colors as Brand } from '@/constants/brand';
 
 import { premiumStyles } from '@/lib/typography';
+import { openLink } from '@/lib/openLink';
 type Lang = 'az' | 'ru' | 'en';
 
 interface Announcement {
@@ -65,7 +66,7 @@ export function useAnnouncements() {
     const markSeen = useCallback((id: number) => {
         setSeen(prev => {
             const next = [...(prev || []), id];
-            AsyncStorage.setItem(SEEN_KEY, JSON.stringify(next)).catch(() => {});
+            AsyncStorage.setItem(SEEN_KEY, JSON.stringify(next)).catch((e: unknown) => console.warn('Announcements:', e));
             return next;
         });
     }, []);
@@ -99,7 +100,7 @@ const runAction = (a: Announcement, props: Props, delayForModal: boolean) => {
     const go = () => {
         if (a.action === 'service') props.onOpenService(value);
         else if (a.action === 'category') props.onSelectCategory(value);
-        else if (a.action === 'url' && /^https?:\/\//i.test(value)) Linking.openURL(value).catch(() => {});
+        else if (a.action === 'url' && /^https?:\/\//i.test(value)) openLink(value).catch((e: unknown) => console.warn('Announcements:', e));
     };
     // iOS can't present the service sheet while the popup is still closing.
     if (delayForModal) setTimeout(go, 400); else go();

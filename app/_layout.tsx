@@ -12,10 +12,11 @@ import { useFonts } from 'expo-font';
 import * as SplashScreen from 'expo-splash-screen';
 import { fontAssets } from '@/lib/typography';
 import { AuthProvider } from '@/lib/auth/AuthProvider';
+import AppErrorBoundary from '@/components/AppErrorBoundary';
 
 // Keep the splash screen up until the premium fonts are ready, so text
 // doesn't jump from the system font to the real one on first frame.
-SplashScreen.preventAutoHideAsync().catch(() => {});
+SplashScreen.preventAutoHideAsync().catch((e: unknown) => console.warn('_layout:', e));
 
 Sentry.init({
   dsn: 'https://83214329125c99254d7f8a563e3deaaa@o4512069923307520.ingest.de.sentry.io/4512069926912080',
@@ -54,13 +55,14 @@ export default Sentry.wrap(function RootLayout() {
   }, []);
 
   useEffect(() => {
-    if (ready) SplashScreen.hideAsync().catch(() => {});
+    if (ready) SplashScreen.hideAsync().catch((e: unknown) => console.warn('_layout:', e));
   }, [ready]);
 
   if (!ready) return null;
 
     return (
     <SafeAreaProvider>
+      <AppErrorBoundary>
       <AuthProvider>
       <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
         <Stack>
@@ -70,6 +72,7 @@ export default Sentry.wrap(function RootLayout() {
         <StatusBar style="auto" />
       </ThemeProvider>
       </AuthProvider>
+      </AppErrorBoundary>
     </SafeAreaProvider>
   );
 });

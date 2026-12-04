@@ -12,7 +12,7 @@ export function useStoryExclusions(): Set<string> {
             .then(({ data, error }) => {
                 if (alive && !error && data) setIds(new Set(data.map(r => String(r.service_id))));
             })
-            .catch(() => {});
+            .catch((e: unknown) => console.warn('storyExclusions:', e));
         return () => { alive = false; };
     }, []);
     return ids;

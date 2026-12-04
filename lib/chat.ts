@@ -78,7 +78,7 @@ export async function sendMessage(conversationId: number, senderId: string, body
 }
 
 export function markConversationRead(conversationId: number): void {
-    supabase.rpc('mark_conversation_read', { p_conversation_id: conversationId }).then(() => {}, () => {});
+    supabase.rpc('mark_conversation_read', { p_conversation_id: conversationId }).then((r: any) => { if (r?.error) console.warn('chat: not saved:', r.error.message); }, (e: unknown) => console.warn('chat:', e));
 }
 
 // Live new messages in one conversation. `resync` runs after a reconnect or a
@@ -111,7 +111,7 @@ export function useUnreadCount(role: ChatRole, userId: string | null): number {
         let alive = true;
         const refresh = () => listConversations(role, userId)
             .then(list => { if (alive) setCount(list.reduce((n, c) => n + unreadFor(c, role), 0)); })
-            .catch(() => {});
+            .catch((e: unknown) => console.warn('chat:', e));
         refresh();
         const unsubscribe = subscribeToConversations(role, userId, refresh);
         return () => { alive = false; unsubscribe(); };

@@ -17,7 +17,7 @@ export function useRememberedCovers(live: Covers): Covers {
                 const value = raw ? JSON.parse(raw) : null;
                 if (value && typeof value === 'object') setSaved(value);
             })
-            .catch(() => {});
+            .catch((e: unknown) => console.warn('coverCache:', e));
     }, []);
 
     // Save whenever fresh photos arrive; events without a fresh photo keep the old one.
@@ -27,7 +27,7 @@ export function useRememberedCovers(live: Covers): Covers {
         setSaved(prev => {
             const next = { ...prev, ...fresh };
             if (JSON.stringify(next) === JSON.stringify(prev)) return prev;
-            AsyncStorage.setItem(KEY, JSON.stringify(next)).catch(() => {});
+            AsyncStorage.setItem(KEY, JSON.stringify(next)).catch((e: unknown) => console.warn('coverCache:', e));
             return next;
         });
     }, [live]);

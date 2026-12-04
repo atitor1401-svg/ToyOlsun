@@ -151,7 +151,7 @@ export default function ExploreSearch<T extends ExploreService>({
         onSearch?.(clean);
         setRecent(prev => {
             const next = [clean, ...prev.filter(r => fold(r) !== fold(clean))].slice(0, MAX_RECENT);
-            AsyncStorage.setItem(RECENT_KEY, JSON.stringify(next)).catch(() => {});
+            AsyncStorage.setItem(RECENT_KEY, JSON.stringify(next)).catch((e: unknown) => console.warn('ExploreSearch:', e));
             return next;
         });
     }, [onSearch]);
@@ -159,14 +159,14 @@ export default function ExploreSearch<T extends ExploreService>({
     const removeRecent = useCallback((term: string) => {
         setRecent(prev => {
             const next = prev.filter(r => r !== term);
-            AsyncStorage.setItem(RECENT_KEY, JSON.stringify(next)).catch(() => {});
+            AsyncStorage.setItem(RECENT_KEY, JSON.stringify(next)).catch((e: unknown) => console.warn('ExploreSearch:', e));
             return next;
         });
     }, []);
 
     const clearRecent = useCallback(() => {
         setRecent([]);
-        AsyncStorage.removeItem(RECENT_KEY).catch(() => {});
+        AsyncStorage.removeItem(RECENT_KEY).catch((e: unknown) => console.warn('ExploreSearch:', e));
     }, []);
 
     const close = useCallback(() => {

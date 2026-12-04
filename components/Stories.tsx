@@ -77,14 +77,14 @@ export default function Stories({ lang, services, announcements, onOpenService, 
     const [openIndex, setOpenIndex] = useState<number | null>(null);
 
     useEffect(() => {
-        AsyncStorage.getItem(SEEN_KEY).then(raw => { if (raw) setSeen(JSON.parse(raw)); }).catch(() => {});
+        AsyncStorage.getItem(SEEN_KEY).then(raw => { if (raw) setSeen(JSON.parse(raw)); }).catch((e: unknown) => console.warn('Stories:', e));
     }, []);
 
     const markSeen = useCallback((key: string) => {
         setSeen(prev => {
             if (prev.includes(key)) return prev;
             const next = [...prev, key];
-            AsyncStorage.setItem(SEEN_KEY, JSON.stringify(next)).catch(() => {});
+            AsyncStorage.setItem(SEEN_KEY, JSON.stringify(next)).catch((e: unknown) => console.warn('Stories:', e));
             return next;
         });
     }, []);

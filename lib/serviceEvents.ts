@@ -18,5 +18,5 @@ export function logServiceEvent(serviceId: string | number, kind: ServiceEventKi
     }
     supabase
         .rpc('log_service_event', { p_service_id: id, p_kind: kind })
-        .then(() => {}, () => {});
+        .then((r: any) => { if (r?.error) console.warn('serviceEvents: not saved:', r.error.message); }, (e: unknown) => console.warn('serviceEvents:', e));
 }
