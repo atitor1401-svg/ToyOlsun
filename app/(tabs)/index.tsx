@@ -45,7 +45,8 @@ import ChatThread from '@/components/chat/ChatThread';
 import { useRememberedCovers } from '@/lib/coverCache';
 import { thumbOf } from '@/lib/imageThumb';
 import { useAuth } from '@/lib/auth/AuthProvider';
-import { SERVICE_COLUMNS } from '@/lib/serviceColumns';
+import { useResource } from '@/lib/useResource';
+import { catalogResource, refreshService, reviewsResource, type CatalogVideo, type ReviewSummary } from '@/lib/catalog';
 import { usePushNavigation } from '@/lib/usePushNavigation';
 import type { PortalTarget } from '@/lib/pushRoute';
 
@@ -100,12 +101,6 @@ export interface ServiceItem {
     promo_active?: boolean;
 }
 
-interface ReviewSummary {
-    count: number;
-    latestAuthor: string;
-    latestComment: string;
-    latestLikes: number;
-}
 
 const TAG_ID_LABELS: Record<string, { az: string; ru: string; en: string }> = {
     vip_level: { az: 'VIP Səviyyə', ru: 'VIP уровень', en: 'VIP Level' },
@@ -515,6 +510,8 @@ function ImageWithLoader({ uri, width }: { uri: string; width: number }) {
 // How many catalog cards are drawn first and per step.
 const CARD_BATCH = 8;
 const NO_SERVICES: ServiceItem[] = [];
+const NO_VIDEOS: Record<number, CatalogVideo[]> = {};
+const NO_REVIEWS: Record<string, ReviewSummary> = {};
 
 // DESIGN PREVIEW: when true, the service detail shows the premium video
 // play-button as the first media slide so the look can be reviewed in Metro
@@ -677,17 +674,18 @@ const CatalogCard = React.memo(function CatalogCard({
 export default function LuxuryApp() {
     const insets = useSafeAreaInsets();
     const [lang, setLang] = useState<Language>('az');
-    const [services, setServices] = useState<ServiceItem[]>([]);
-    const [reviewSummaries, setReviewSummaries] = useState<Record<string, ReviewSummary>>({});
-    const [loadingServices, setLoadingServices] = useState<boolean>(true);
-    const [loadError, setLoadError] = useState<boolean>(false);
+    // Server data comes from shared resources: it refreshes itself when old, after
+    // a failure and when the app returns to the front.
+    const catalog = useResource(catalogResource);
+    const services = catalog.data?.services ?? NO_SERVICES;
+    const videoMap = catalog.data?.videos ?? NO_VIDEOS;
+    const loadingServices = !catalog.data && (catalog.loading || !catalog.error);
+    const loadError = !catalog.data && !!catalog.error;
+    const reviewSummaries = useResource(reviewsResource).data ?? NO_REVIEWS;
     const [refreshing, setRefreshing] = useState<boolean>(false);
     const onRefresh = useCallback(() => {
         setRefreshing(true);
-        supabase.from('service').select(SERVICE_COLUMNS).eq('status', 'approved').then(({ data, error }) => {
-            if (data && !error) { setServices(data as unknown as ServiceItem[]); setLoadError(false); }
-            setRefreshing(false);
-        });
+        Promise.all([catalogResource.refresh(true), reviewsResource.refresh(true)]).finally(() => setRefreshing(false));
     }, []);
     const [selectedEventType, setSelectedEventType] = useState<EventType | null>(null);
     const [activeTab, setActiveTab] = useState<'catalog' | 'cart' | 'concierge'>('catalog');
@@ -724,10 +722,18 @@ export default function LuxuryApp() {
     const [checkoutModalVisible, setCheckoutModalVisible] = useState<boolean>(false);
     const [detailModalVisible, setDetailModalVisible] = useState<boolean>(false);
     const [mediaViewer, setMediaViewer] = useState<number | null>(null);
-    const [detailVideos, setDetailVideos] = useState<{ id: string; url?: string; poster?: string }[]>([]);
-    const [videoMap, setVideoMap] = useState<Record<number, { id: string; poster?: string }[]>>({});
     const [viewerIndex, setViewerIndex] = useState(0);
-    const [selectedItem, setSelectedItem] = useState<ServiceItem | null>(null);
+    const [openedItem, setSelectedItem] = useState<ServiceItem | null>(null);
+    // "Details" always shows the newest version of the opened service.
+    const selectedItem = useMemo(
+        () => (openedItem ? services.find(s => String(s.id) === String(openedItem.id)) ?? openedItem : null),
+        [openedItem, services],
+    );
+    const detailVideos = useMemo(() => {
+        if (!selectedItem) return [];
+        const fallback = selectedItem.images?.[0] || selectedItem.img;
+        return (videoMap[Number(selectedItem.id)] ?? []).map(v => ({ id: v.id, poster: v.poster || fallback }));
+    }, [selectedItem, videoMap]);
     const [reviews, setReviews] = useState<Review[]>([]);
     const [minPrice, setMinPrice] = useState<string>('');
     const [maxPrice, setMaxPrice] = useState<string>('');
@@ -791,83 +797,6 @@ export default function LuxuryApp() {
             if (state === 'active') flushPendingOrderTelegrams();
         });
         return () => sub.remove();
-    }, []);
-
-    useEffect(() => {
-    async function fetchServices() {
-        try {
-            setLoadingServices(true);
-            const timeoutPromise = new Promise((_, reject) => 
-    setTimeout(() => reject(new Error('timeout')), 8000)
-);
-const { data, error } = await Promise.race([
-    supabase.from('service').select(SERVICE_COLUMNS).eq('status', 'approved'),
-    timeoutPromise
-]) as any;
-            if (data && !error) {
-                setServices(data as unknown as ServiceItem[]);
-                setLoadError(false);
-                // Preload which services have ready videos so the tiles show instantly.
-                supabase.from('service_video').select('id,service_id,thumbnail_url').eq('status', 'ready')
-                    .order('created_at', { ascending: true })
-                    .then(({ data: vids }) => {
-                        if (!vids) return;
-                        const m: Record<number, { id: string; poster?: string }[]> = {};
-                        for (const v of vids as any[]) {
-                            const sid = Number(v.service_id);
-                            (m[sid] = m[sid] || []).push({ id: v.id, poster: v.thumbnail_url || undefined });
-                        }
-                        setVideoMap(m);
-                    });
-            } else {
-                setLoadError(true);
-            }
-        } catch (e) {
-            setLoadError(true);
-        } finally {
-            setLoadingServices(false);
-        }
-    }
-    fetchServices();
-}, []);
-
-    // Review previews shown directly on catalog cards (comment count + the
-    // latest comment with its like count) — fetched once, grouped
-    // client-side by service_id, same pattern ServiceReviews itself uses.
-    useEffect(() => {
-        async function fetchReviewSummaries() {
-            const { data: reviewRows } = await supabase
-                .from('customer_reviews')
-                .select('id, service_id, customer_name, comment, created_at')
-                .order('created_at', { ascending: false });
-            if (!reviewRows || reviewRows.length === 0) return;
-
-            const latestByService = new Map<string, typeof reviewRows[number]>();
-            const countByService = new Map<string, number>();
-            for (const r of reviewRows) {
-                countByService.set(r.service_id, (countByService.get(r.service_id) || 0) + 1);
-                if (!latestByService.has(r.service_id)) latestByService.set(r.service_id, r);
-            }
-
-            const latestReviewIds = Array.from(latestByService.values()).map(r => r.id);
-            const { data: likeRows } = await supabase.from('review_likes').select('review_id').in('review_id', latestReviewIds);
-            const likeCountByReview = new Map<string, number>();
-            for (const l of likeRows || []) {
-                likeCountByReview.set(l.review_id, (likeCountByReview.get(l.review_id) || 0) + 1);
-            }
-
-            const summaries: Record<string, ReviewSummary> = {};
-            for (const [serviceId, review] of latestByService.entries()) {
-                summaries[serviceId] = {
-                    count: countByService.get(serviceId) || 0,
-                    latestAuthor: review.customer_name,
-                    latestComment: review.comment,
-                    latestLikes: likeCountByReview.get(review.id) || 0,
-                };
-            }
-            setReviewSummaries(summaries);
-        }
-        fetchReviewSummaries();
     }, []);
 
     // The wedding date saved on the phone / in the account becomes the event date.
@@ -1071,15 +1000,7 @@ const sendToTelegram = async (promo: PromoState | null, items: ServiceItem[]): P
         logServiceEvent(item.id, 'view');
         setMediaViewer(null); // always start on the thumbnail grid, not a left-open photo
         setViewerIndex(0);
-        // Show video tiles instantly from the preloaded map; fetch each short-
-        // lived playback URL in the background (off the open path, so no delay).
-        const vms = videoMap[Number(item.id)] || [];
-        setDetailVideos(vms.map((v) => ({ id: v.id, poster: v.poster || item.images?.[0] || item.img })));
-        vms.forEach((v) => {
-            getPlaybackUrl(v.id)
-                .then((url) => setDetailVideos((prev) => prev.map((d) => (d.id === v.id ? { ...d, url } : d))))
-                .catch(() => {});
-        });
+        refreshService(item.id);
         setSelectedItem(item);
         detailScrollY.current = 0;
         translateY.setValue(Dimensions.get('window').height); // start off-screen, slide up via the effect
@@ -1533,19 +1454,7 @@ const sendToTelegram = async (promo: PromoState | null, items: ServiceItem[]): P
                                 label="Yenidən cəhd et"
                                 variant="primary"
                                 style={{ marginTop: 16 }}
-                                onPress={() => {
-                                    setLoadingServices(true);
-                                    setLoadError(false);
-                                    supabase.from('service').select(SERVICE_COLUMNS).eq('status', 'approved').then(({ data, error }) => {
-                                        if (data && !error) {
-                                            setServices(data as unknown as ServiceItem[]);
-                                            setLoadError(false);
-                                        } else {
-                                            setLoadError(true);
-                                        }
-                                        setLoadingServices(false);
-                                    });
-                                }}
+                                onPress={() => { catalogResource.refresh(true); }}
                             />
                         </View>
                     ) : (

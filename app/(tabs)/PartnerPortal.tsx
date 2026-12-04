@@ -13,6 +13,8 @@ import * as FileSystem from 'expo-file-system/legacy';
 import { decode } from 'base64-arraybuffer';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '@/lib/auth/AuthProvider';
+import { catalogResource } from '@/lib/catalog';
+import { useOnForeground } from '@/lib/useOnForeground';
 import { SERVICE_COLUMNS } from '@/lib/serviceColumns';
 import { syncPushToken, sendLocalTestNotification, getNotificationPermissionStatus } from '../../lib/notifications';
 import type { PortalTarget } from '@/lib/pushRoute';
@@ -807,7 +809,7 @@ function ServiceForm({
     };
     const removeExistingVideo = async (v: { id: string; status: string }) => {
         setExistingVideos((prev) => prev.filter((x) => x.id !== v.id));
-        try { await deleteServiceVideo(v.id); } catch { setExistingVideos((prev) => [...prev, v]); }
+        try { await deleteServiceVideo(v.id); catalogResource.invalidate(); } catch { setExistingVideos((prev) => [...prev, v]); }
     };
 
     const pickImages = async () => {
@@ -1219,16 +1221,17 @@ function Dashboard({ lang, onClose, target }: { lang: Language; onClose: () => v
         }
     };
 
-    const loadServices = useCallback(async () => {
-        setLoading(true);
+    // quiet: refresh what is on screen without a spinner.
+    const loadServices = useCallback(async (quiet?: boolean) => {
+        if (!quiet) setLoading(true);
         if (!userId) { setServices([]); setLoading(false); return; }
         const { data, error } = await supabase.from('service').select(SERVICE_COLUMNS).eq('owner_id', userId).order('created_at', { ascending: false });
         if (!error && data) setServices(data as unknown as PartnerService[]);
         setLoading(false);
     }, [userId]);
 
-    const loadOrders = useCallback(async () => {
-        setOrdersLoading(true);
+    const loadOrders = useCallback(async (quiet?: boolean) => {
+        if (!quiet) setOrdersLoading(true);
         if (!userId) { setOrders([]); setOrdersLoading(false); return; }
         const { data, error } = await supabase.from('orders').select('*').eq('service_owner_id', userId).order('created_at', { ascending: false });
         if (!error && data) setOrders(data as PartnerOrder[]);
@@ -1236,6 +1239,7 @@ function Dashboard({ lang, onClose, target }: { lang: Language; onClose: () => v
     }, [userId]);
 
     useEffect(() => { loadServices(); loadOrders(); }, [loadServices, loadOrders, target?.nonce]);
+    useOnForeground(() => { loadServices(true); loadOrders(true); loadReqItems(); });
 
     const markOrderContacted = async (orderId: string) => {
         const { error } = await supabase.from('orders').update({ status: 'contacted' }).eq('id', orderId);
@@ -1269,6 +1273,7 @@ function Dashboard({ lang, onClose, target }: { lang: Language; onClose: () => v
         if (!error) {
             Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
             setServices(prev => prev.filter(s => s.id !== deleteTarget.id));
+            catalogResource.invalidate();
             // Best-effort: also remove this service's images from Storage
             try {
                 const marker = '/object/public/images/';
@@ -1344,7 +1349,7 @@ function Dashboard({ lang, onClose, target }: { lang: Language; onClose: () => v
                     lang={lang}
                     initial={editing === 'new' ? null : editing}
                     onCancel={() => setEditing(null)}
-                    onSaved={() => { setEditing(null); loadServices(); }}
+                    onSaved={() => { setEditing(null); loadServices(); catalogResource.invalidate(); }}
                 />
             </View>
         );

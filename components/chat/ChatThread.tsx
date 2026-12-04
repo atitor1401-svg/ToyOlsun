@@ -55,6 +55,10 @@ export default function ChatThread({ visible, conversationId, userId, role, titl
         const unsubscribe = subscribeToMessages(conversationId, m => {
             addMessage(m);
             if (m.sender_id !== userId) markConversationRead(conversationId);
+        }, () => {
+            fetchMessages(conversationId)
+                .then(list => { if (alive) { setMessages(list); markConversationRead(conversationId); } })
+                .catch(e => console.warn('Messages not refreshed:', e));
         });
         return () => { alive = false; unsubscribe(); };
     }, [visible, conversationId, userId, addMessage]);

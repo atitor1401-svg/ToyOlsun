@@ -5,6 +5,7 @@
 import { useEffect, useState } from 'react';
 import { supabase } from './supabase';
 import { logServiceEvent } from './serviceEvents';
+import { liveChannel } from './realtime';
 
 export type ChatRole = 'customer' | 'partner';
 
@@ -29,13 +30,6 @@ export interface Message {
 }
 
 export const MAX_MESSAGE_LENGTH = 2000;
-
-// supabase.channel(name) returns the SAME channel when the name is reused, and
-// adding listeners to an already-subscribed channel throws. Several screens can
-// watch the same data at once (e.g. unread badge + list), so every
-// subscription gets its own channel name.
-let channelSeq = 0;
-const uniqueChannel = (base: string) => `${base}:${++channelSeq}:${Date.now()}`;
 
 export async function startConversation(serviceId: string | number): Promise<number> {
     const { data, error } = await supabase.rpc('start_conversation', { p_service_id: Number(serviceId) });
@@ -87,27 +81,22 @@ export function markConversationRead(conversationId: number): void {
     supabase.rpc('mark_conversation_read', { p_conversation_id: conversationId }).then(() => {}, () => {});
 }
 
-// Live new messages in one conversation. Returns an unsubscribe function.
-export function subscribeToMessages(conversationId: number, onMessage: (m: Message) => void): () => void {
-    const channel = supabase
-        .channel(uniqueChannel(`messages:${conversationId}`))
-        .on(
-            'postgres_changes',
-            { event: 'INSERT', schema: 'public', table: 'messages', filter: `conversation_id=eq.${conversationId}` },
-            payload => onMessage(payload.new as Message),
-        )
-        .subscribe();
-    return () => { supabase.removeChannel(channel); };
+// Live new messages in one conversation. `resync` runs after a reconnect or a
+// return to the app. Returns an unsubscribe function.
+export function subscribeToMessages(conversationId: number, onMessage: (m: Message) => void, resync: () => void): () => void {
+    return liveChannel(`messages:${conversationId}`, channel => channel.on(
+        'postgres_changes',
+        { event: 'INSERT', schema: 'public', table: 'messages', filter: `conversation_id=eq.${conversationId}` },
+        payload => onMessage(payload.new as Message),
+    ), resync);
 }
 
 // Live changes to the signed-in user's conversation list (new chats, previews, unread).
 export function subscribeToConversations(role: ChatRole, userId: string, onChange: () => void): () => void {
     const column = role === 'customer' ? 'customer_id' : 'partner_id';
-    const channel = supabase
-        .channel(uniqueChannel(`conversations:${role}:${userId}`))
-        .on('postgres_changes', { event: '*', schema: 'public', table: 'conversations', filter: `${column}=eq.${userId}` }, () => onChange())
-        .subscribe();
-    return () => { supabase.removeChannel(channel); };
+    return liveChannel(`conversations:${role}:${userId}`, channel => channel.on(
+        'postgres_changes', { event: '*', schema: 'public', table: 'conversations', filter: `${column}=eq.${userId}` }, () => onChange(),
+    ), onChange);
 }
 
 export function unreadFor(c: Conversation, role: ChatRole): number {

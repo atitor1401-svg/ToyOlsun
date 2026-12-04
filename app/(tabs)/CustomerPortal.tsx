@@ -9,6 +9,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { metaEvents } from '@/lib/metaEvents';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '@/lib/auth/AuthProvider';
+import { reviewsResource } from '@/lib/catalog';
+import { useOnForeground } from '@/lib/useOnForeground';
 import { syncPushToken, sendLocalTestNotification, getNotificationPermissionStatus } from '../../lib/notifications';
 import type { PortalTarget } from '@/lib/pushRoute';
 import { AdBanner } from '@/components/AdBanner';
@@ -507,8 +509,8 @@ function CustomerDashboard({ lang, onClose, target }: { lang: Language; onClose:
         }
     };
 
-    const loadOrders = useCallback(async () => {
-        setLoading(true);
+    const loadOrders = useCallback(async (quiet?: boolean) => {
+        if (!quiet) setLoading(true);
         if (!userId) { setOrders([]); setLoading(false); return; }
         const { data, error } = await supabase.from('orders').select('*').eq('customer_id', userId).order('created_at', { ascending: false });
         if (!error && data) setOrders(data as CustomerOrder[]);
@@ -516,6 +518,7 @@ function CustomerDashboard({ lang, onClose, target }: { lang: Language; onClose:
     }, [userId]);
 
     useEffect(() => { loadOrders(); }, [loadOrders, target?.nonce]);
+    useOnForeground(() => { loadOrders(true); });
 
     const handleCancelOrder = async () => {
         if (!cancelTarget) return;
@@ -862,6 +865,7 @@ export function ServiceReviews({ serviceId, lang }: { serviceId: string | number
             setPhotos([]);
             Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
             loadReviews();
+            reviewsResource.invalidate(); // the preview and counter on the card
         } catch (e) {
             console.error('Review submit error:', e);
             Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
@@ -880,6 +884,7 @@ export function ServiceReviews({ serviceId, lang }: { serviceId: string | number
                     if (!error) {
                         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
                         setReviews(prev => prev.filter(r => r.id !== reviewId));
+                        reviewsResource.invalidate();
                     } else {
                         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
                     }

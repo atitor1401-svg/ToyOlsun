@@ -2,8 +2,8 @@
 // envelopes to matching partners, who agree, name their price or decline; plus
 // partner-defined packages shown on a service. Everything that changes a
 // request or an offer goes through database functions.
-import { AppState } from 'react-native';
 import { supabase } from './supabase';
+import { liveChannel } from './realtime';
 import type { OfferStatus, PartnerAction, Response } from './requestModel';
 
 export type RequestItemInput = { category: string; max_price: number };
@@ -77,22 +77,11 @@ export async function deleteRequest(id: number): Promise<void> {
 }
 
 // Live changes to requests and offers visible to the signed-in user (rows are
-// filtered by RLS). Also refreshes after coming back to the app and after the
-// connection is restored. Each subscription gets its own channel name.
-let requestChannelSeq = 0;
+// filtered by RLS). Also reloads after a reconnect or a return to the app.
 export function subscribeToRequests(onChange: () => void): () => void {
-  let joined = false;
-  const channel = supabase
-    .channel(`requests:${++requestChannelSeq}:${Date.now()}`)
+  return liveChannel('requests', channel => channel
     .on('postgres_changes', { event: '*', schema: 'public', table: 'request_recipient' }, () => onChange())
-    .on('postgres_changes', { event: '*', schema: 'public', table: 'request_offer' }, () => onChange())
-    .subscribe((status) => {
-      if (status !== 'SUBSCRIBED') return;
-      if (joined) onChange(); // re-joined: something may have been missed
-      joined = true;
-    });
-  const appState = AppState.addEventListener('change', (state) => { if (state === 'active') onChange(); });
-  return () => { appState.remove(); supabase.removeChannel(channel); };
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'request_offer' }, () => onChange()), onChange);
 }
 
 // ------------------------- Partner side -------------------------
