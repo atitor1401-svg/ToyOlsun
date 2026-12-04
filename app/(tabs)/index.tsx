@@ -1,9 +1,8 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import {
     StyleSheet, Text, View, TextInput, TouchableOpacity,
-        ScrollView, StatusBar, Modal, Platform, Linking,
-    PanResponder, Animated, KeyboardAvoidingView, AppState, Share,
-    NativeSyntheticEvent, NativeScrollEvent
+        ScrollView, FlatList, StatusBar, Modal, Platform, Linking,
+    PanResponder, Animated, KeyboardAvoidingView, AppState, Share
 } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import * as ExpoLinking from 'expo-linking';
@@ -513,8 +512,9 @@ function ImageWithLoader({ uri, width }: { uri: string; width: number }) {
     );
 }
 
-// How many catalog cards are mounted at a time (more are added on scroll).
+// How many catalog cards are drawn first and per step.
 const CARD_BATCH = 8;
+const NO_SERVICES: ServiceItem[] = [];
 
 // DESIGN PREVIEW: when true, the service detail shows the premium video
 // play-button as the first media slide so the look can be reviewed in Metro
@@ -536,7 +536,7 @@ function CardImageCarousel({ images, fallbackImg, children }: { images?: string[
     const height = containerWidth * (5 / 4); // Instagram's 4:5 feed-photo ratio
 
     return (
-        <View style={[styles.imageContainer, { height: height || undefined }]} onLayout={(e) => setContainerWidth(e.nativeEvent.layout.width)}>
+        <View style={[styles.imageContainer, { aspectRatio: 4 / 5 }]} onLayout={(e) => setContainerWidth(e.nativeEvent.layout.width)}>
             {containerWidth > 0 && (
                 <ScrollView
                     horizontal
@@ -581,6 +581,98 @@ function CardImageCarousel({ images, fallbackImg, children }: { images?: string[
         </View>
     );
 }
+
+// Cards that have already faded in once: scrolling back does not replay it.
+const shownCards = new Set<string>();
+
+type CatalogCardProps = {
+    item: ServiceItem; index: number; lang: Language; isFavorite: boolean; inCart: boolean; verified: boolean;
+    summary?: ReviewSummary;
+    onShare: (item: ServiceItem) => void; onOpen: (item: ServiceItem) => void;
+    onToggleFavorite: (id: string | number) => void; onToggleCart: (item: ServiceItem) => void;
+};
+
+// One catalogue card. Memoised: tapping a heart redraws only that card.
+const CatalogCard = React.memo(function CatalogCard({
+    item, index, lang, isFavorite, inCart, verified, summary, onShare, onOpen, onToggleFavorite, onToggleCart,
+}: CatalogCardProps) {
+    const t = TRANSLATIONS[lang];
+    const [entering] = useState(() => (index < 10 && !shownCards.has(String(item.id)) ? FadeInDown.duration(380).delay(index * 45) : undefined));
+    useEffect(() => { shownCards.add(String(item.id)); }, [item.id]);
+    return (
+                        <Reanimated.View entering={entering} style={styles.card}>
+                            <CardImageCarousel images={item.images} fallbackImg={item.img}>
+                                <View style={styles.ratingBadge}>
+                                    <Feather name="star" size={11} color={Brand.gold} />
+                                    <Text style={styles.cardRating}>{item.rating}</Text>
+                                </View>
+                                {item.promo_active && (
+                                    <View style={styles.promoBadge} pointerEvents="none">
+                                        <Feather name="tag" size={11} color="#2C2623" />
+                                        <Text style={styles.promoBadgeText} maxFontSizeMultiplier={1.1}>{t.promoBadge}</Text>
+                                    </View>
+                                )}
+                            </CardImageCarousel>
+                            <View style={styles.cardActionRow}>
+                                <TouchableOpacity style={styles.shareBtn} onPress={() => onShare(item)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+                                    <Feather name="send" size={16} color={Brand.ink} />
+                                    <Text style={styles.shareBtnText} allowFontScaling={false} maxFontSizeMultiplier={1} numberOfLines={1}>{t.shareLabel}</Text>
+                                </TouchableOpacity>
+                                <TouchableOpacity
+                                    style={[styles.favBtn, isFavorite && styles.favBtnActive]}
+                                    onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); onToggleFavorite(item.id); }}
+                                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                                >
+                                    <Ionicons name={isFavorite ? 'heart' : 'heart-outline'} size={18} color={isFavorite ? '#C2453D' : Brand.ink} />
+                                </TouchableOpacity>
+                            </View>
+                            <View style={styles.cardBody}>
+                                <Text style={styles.cardTitle}>
+                                    {item.title}
+                                    {verified && <Text>{'  '}<Feather name="check-circle" size={15} color={Brand.success} /></Text>}
+                                </Text>
+                                <View style={styles.tagRow}>
+                                    {item.tags?.map((tTag, idx) => <View key={idx} style={styles.tagBadge}><Text style={styles.tagText}>{resolveTagLabel(tTag, lang)}</Text></View>)}
+                                </View>
+                                {summary && (
+                                    <TouchableOpacity style={styles.reviewPreview} onPress={() => onOpen(item)}>
+                                        <View style={styles.reviewPreviewMeta}>
+                                            <Feather name="message-circle" size={13} color={Brand.textMuted} />
+                                            <Text style={styles.reviewPreviewCount}>{summary.count}</Text>
+                                        </View>
+                                        <Text style={styles.reviewPreviewText} numberOfLines={1}>
+                                            <Text style={styles.reviewPreviewAuthor}>{summary.latestAuthor}</Text>
+                                            {'  '}{summary.latestComment}
+                                        </Text>
+                                        {summary.latestLikes > 0 && (
+                                            <View style={styles.reviewPreviewMeta}>
+                                                <Feather name="heart" size={11} color={Brand.danger} />
+                                                <Text style={styles.reviewPreviewCount}>{summary.latestLikes}</Text>
+                                            </View>
+                                        )}
+                                    </TouchableOpacity>
+                                )}
+                                <View style={styles.cardFooter}>
+                                    <View>
+                                        <Text style={styles.priceLabel}>{t.estPrice}</Text>
+                                        <Text style={styles.priceValue}>{formatCurrency(item.price)} <Text style={styles.priceUnit}>{item.unit}</Text></Text>
+                                    </View>
+                                    <View style={{ flexDirection: 'column', gap: 6 }}>
+                                        <TouchableOpacity style={styles.detailBtn} onPress={() => onOpen(item)}>
+                                            <Text style={styles.detailBtnText}>{t.details}</Text>
+                                        </TouchableOpacity>
+                                        <Button
+                                            label={inCart ? t.inCart : t.addToCart}
+                                            variant={inCart ? 'secondary' : 'primary'}
+                                            size="sm"
+                                            onPress={() => onToggleCart(item)}
+                                        />
+                                    </View>
+                                </View>
+                            </View>
+                        </Reanimated.View>
+    );
+});
 
 export default function LuxuryApp() {
     const insets = useSafeAreaInsets();
@@ -939,10 +1031,12 @@ const sendToTelegram = async (promo: PromoState | null, items: ServiceItem[]): P
         return telegramOk || orderOk;
     };
 
+    // The favourites list matters for filtering only while "favourites" is shown.
+    const favoriteFilter = showFavorites ? favorites.ids : null;
     const filteredServices = useMemo(() => {
         return services.filter(item => {
             if (selectedEventType && !item.event_type?.includes(selectedEventType)) return false;
-            if (showFavorites) return favorites.ids.includes(String(item.id));
+            if (favoriteFilter) return favoriteFilter.includes(String(item.id));
             if (!matchesCategory(item, selectedCat)) return false;
             if (freeOnDateOnly && busyOnEventDate.has(String(item.id))) return false;
             const min = parseFloat(minPrice), max = parseFloat(maxPrice);
@@ -954,7 +1048,7 @@ const sendToTelegram = async (promo: PromoState | null, items: ServiceItem[]): P
             if (sortBy === 'desc') return b.price - a.price;
             return parseFloat(b.rating || '0') - parseFloat(a.rating || '0');
         });
-    }, [services, selectedEventType, selectedCat, minPrice, maxPrice, sortBy, showFavorites, favorites.ids, freeOnDateOnly, busyOnEventDate]);
+    }, [services, selectedEventType, selectedCat, minPrice, maxPrice, sortBy, favoriteFilter, freeOnDateOnly, busyOnEventDate]);
 
     // Explore search covers every service for the chosen event type; it has
     // its own category chips and ignores the catalog's price filter.
@@ -962,17 +1056,6 @@ const sendToTelegram = async (promo: PromoState | null, items: ServiceItem[]): P
         () => services.filter(item => !selectedEventType || item.event_type?.includes(selectedEventType)),
         [services, selectedEventType],
     );
-
-    // Cards are added in batches as the user scrolls; mounting every card
-    // (with all its photos) at once froze Android on the "All" tab.
-    const [visibleCount, setVisibleCount] = useState(CARD_BATCH);
-    useEffect(() => { setVisibleCount(CARD_BATCH); }, [filteredServices]);
-    const handleCatalogScroll = useCallback(({ nativeEvent }: NativeSyntheticEvent<NativeScrollEvent>) => {
-        const { layoutMeasurement, contentOffset, contentSize } = nativeEvent;
-        if (layoutMeasurement.height + contentOffset.y >= contentSize.height - layoutMeasurement.height * 1.5) {
-            setVisibleCount(c => (c < filteredServices.length ? c + CARD_BATCH : c));
-        }
-    }, [filteredServices.length]);
 
     // Latest cart for event reporting (state updaters must stay side-effect free).
     const cartRef = React.useRef(cart);
@@ -1234,6 +1317,28 @@ const sendToTelegram = async (promo: PromoState | null, items: ServiceItem[]): P
     const closePartnerPortal = () => { setShowPartnerPortal(false); setPortalTarget(null); };
     const closeCustomerPortal = () => { setShowCustomerPortal(false); setPortalTarget(null); };
 
+    // Card callbacks that never change, so unchanged cards are not redrawn.
+    const cardActions = React.useRef({ share: handleShare, open: openDetail });
+    useEffect(() => { cardActions.current = { share: handleShare, open: openDetail }; });
+    const shareCard = useCallback((item: ServiceItem) => { cardActions.current.share(item); }, []);
+    const openCard = useCallback((item: ServiceItem) => { cardActions.current.open(item); }, []);
+    const { isFavorite, toggle: toggleFavorite } = favorites;
+    const renderCard = useCallback(({ item, index }: { item: ServiceItem; index: number }) => (
+        <CatalogCard
+            item={item}
+            index={index}
+            lang={lang}
+            isFavorite={isFavorite(item.id)}
+            inCart={cart.some(c => c.id === item.id)}
+            verified={verifiedIds.has(String(item.id))}
+            summary={reviewSummaries[item.id]}
+            onShare={shareCard}
+            onOpen={openCard}
+            onToggleFavorite={toggleFavorite}
+            onToggleCart={toggleCart}
+        />
+    ), [lang, isFavorite, cart, verifiedIds, reviewSummaries, shareCard, openCard, toggleFavorite, toggleCart]);
+
     const getEventTitle = useCallback(() => {
         switch (selectedEventType) {
             case 'wedding': return t.weddingTitle;
@@ -1330,7 +1435,20 @@ const sendToTelegram = async (promo: PromoState | null, items: ServiceItem[]): P
             </View>
 
             {activeTab === 'catalog' && (
-                <ScrollView style={styles.scrollArea} contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false} onScroll={handleCatalogScroll} scrollEventThrottle={100} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={Brand.gold} colors={[Brand.gold]} />}>
+                <FlatList
+                    style={styles.scrollArea}
+                    contentContainerStyle={styles.scrollContent}
+                    showsVerticalScrollIndicator={false}
+                    refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={Brand.gold} colors={[Brand.gold]} />}
+                    data={loadingServices || loadError ? NO_SERVICES : filteredServices}
+                    keyExtractor={(item) => String(item.id)}
+                    renderItem={renderCard}
+                    // Only cards near the screen are kept (mounting all froze Android).
+                    initialNumToRender={CARD_BATCH / 2}
+                    maxToRenderPerBatch={CARD_BATCH / 2}
+                    windowSize={7}
+                    removeClippedSubviews={Platform.OS === 'android'}
+                    ListHeaderComponent={<>
                     <View style={styles.configCard}>
                         <Text style={styles.configHeader}>{t.paramsTitle}</Text>
                         <View style={styles.configRow}>
@@ -1402,7 +1520,8 @@ const sendToTelegram = async (promo: PromoState | null, items: ServiceItem[]): P
                         </TouchableOpacity>
                     </View>
 
-                    {loadingServices ? (
+                    </>}
+                    ListEmptyComponent={loadingServices ? (
                         <View>
                             {[0, 1, 2].map((i) => <SkeletonCard key={i} />)}
                         </View>
@@ -1429,89 +1548,14 @@ const sendToTelegram = async (promo: PromoState | null, items: ServiceItem[]): P
                                 }}
                             />
                         </View>
-                    ) : filteredServices.length === 0 ? (
+                    ) : (
                         <View style={styles.emptyBox}>
                             {showFavorites && <Feather name="heart" size={28} color={Brand.gold} style={{ marginBottom: 10 }} />}
                             <Text style={styles.emptyTitle}>{showFavorites ? favText.emptyTitle : t.noResultsTitle}</Text>
                             <Text style={styles.emptySub}>{showFavorites ? favText.emptySub : t.noResultsDesc}</Text>
                         </View>
-                    ) : filteredServices.slice(0, visibleCount).map((item, idx) => {
-                        const inCart = cart.some(c => c.id === item.id);
-                        return (
-                            <Reanimated.View key={item.id} entering={idx < 10 ? FadeInDown.duration(380).delay(idx * 45) : undefined} style={styles.card}>
-                                <CardImageCarousel images={item.images} fallbackImg={item.img}>
-                                    <View style={styles.ratingBadge}>
-                                        <Feather name="star" size={11} color={Brand.gold} />
-                                        <Text style={styles.cardRating}>{item.rating}</Text>
-                                    </View>
-                                    {item.promo_active && (
-                                        <View style={styles.promoBadge} pointerEvents="none">
-                                            <Feather name="tag" size={11} color="#2C2623" />
-                                            <Text style={styles.promoBadgeText} maxFontSizeMultiplier={1.1}>{t.promoBadge}</Text>
-                                        </View>
-                                    )}
-                                </CardImageCarousel>
-                                <View style={styles.cardActionRow}>
-                                    <TouchableOpacity style={styles.shareBtn} onPress={() => handleShare(item)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-                                        <Feather name="send" size={16} color={Brand.ink} />
-                                        <Text style={styles.shareBtnText} allowFontScaling={false} maxFontSizeMultiplier={1} numberOfLines={1}>{t.shareLabel}</Text>
-                                    </TouchableOpacity>
-                                    <TouchableOpacity
-                                        style={[styles.favBtn, favorites.isFavorite(item.id) && styles.favBtnActive]}
-                                        onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); favorites.toggle(item.id); }}
-                                        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                                    >
-                                        <Ionicons name={favorites.isFavorite(item.id) ? 'heart' : 'heart-outline'} size={18} color={favorites.isFavorite(item.id) ? '#C2453D' : Brand.ink} />
-                                    </TouchableOpacity>
-                                </View>
-                                <View style={styles.cardBody}>
-                                    <Text style={styles.cardTitle}>
-                                        {item.title}
-                                        {verifiedIds.has(String(item.id)) && <Text>{'  '}<Feather name="check-circle" size={15} color={Brand.success} /></Text>}
-                                    </Text>
-                                    <View style={styles.tagRow}>
-                                        {item.tags?.map((tTag, idx) => <View key={idx} style={styles.tagBadge}><Text style={styles.tagText}>{resolveTagLabel(tTag, lang)}</Text></View>)}
-                                    </View>
-                                    {reviewSummaries[item.id] && (
-                                        <TouchableOpacity style={styles.reviewPreview} onPress={() => openDetail(item)}>
-                                            <View style={styles.reviewPreviewMeta}>
-                                                <Feather name="message-circle" size={13} color={Brand.textMuted} />
-                                                <Text style={styles.reviewPreviewCount}>{reviewSummaries[item.id].count}</Text>
-                                            </View>
-                                            <Text style={styles.reviewPreviewText} numberOfLines={1}>
-                                                <Text style={styles.reviewPreviewAuthor}>{reviewSummaries[item.id].latestAuthor}</Text>
-                                                {'  '}{reviewSummaries[item.id].latestComment}
-                                            </Text>
-                                            {reviewSummaries[item.id].latestLikes > 0 && (
-                                                <View style={styles.reviewPreviewMeta}>
-                                                    <Feather name="heart" size={11} color={Brand.danger} />
-                                                    <Text style={styles.reviewPreviewCount}>{reviewSummaries[item.id].latestLikes}</Text>
-                                                </View>
-                                            )}
-                                        </TouchableOpacity>
-                                    )}
-                                    <View style={styles.cardFooter}>
-                                        <View>
-                                            <Text style={styles.priceLabel}>{t.estPrice}</Text>
-                                            <Text style={styles.priceValue}>{formatCurrency(item.price)} <Text style={styles.priceUnit}>{item.unit}</Text></Text>
-                                        </View>
-                                        <View style={{ flexDirection: 'column', gap: 6 }}>
-                                            <TouchableOpacity style={styles.detailBtn} onPress={() => openDetail(item)}>
-                                                <Text style={styles.detailBtnText}>{t.details}</Text>
-                                            </TouchableOpacity>
-                                            <Button
-                                                label={inCart ? t.inCart : t.addToCart}
-                                                variant={inCart ? 'secondary' : 'primary'}
-                                                size="sm"
-                                                onPress={() => toggleCart(item)}
-                                            />
-                                        </View>
-                                    </View>
-                                </View>
-                            </Reanimated.View>
-                        );
-                    })}
-                </ScrollView>
+                    )}
+                />
             )}
 
             {activeTab === 'cart' && (
