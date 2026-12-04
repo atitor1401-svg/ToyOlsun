@@ -11,6 +11,7 @@ import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { AwsClient } from "npm:aws4fetch@1.0.20";
 import { isAcceptableCover, isLegacyCoverUrl, thumbKeyFor } from "../_shared/videoRules.ts";
+import { processDeletionJobs } from "../_shared/deletionJobs.ts";
 
 // Cloudflare R2 credentials: Supabase function secrets, never in the code.
 const R2_ACCOUNT_ID = Deno.env.get("R2_ACCOUNT_ID") ?? "";
@@ -55,20 +56,6 @@ async function presign(key: string, method: "PUT" | "GET", expires: number) {
     { aws: { signQuery: true } },
   );
   return signed.url;
-}
-
-// Drop a deleted object from Cloudflare's edge cache so cdn.toyolsun.world
-// can no longer serve it. Env-gated: if the token/zone aren't set it skips
-// silently, so deletes still work even before the secrets are configured.
-async function purgeCdnCache(key: string) {
-  const token = Deno.env.get("CF_PURGE_TOKEN");
-  const zone = Deno.env.get("CF_ZONE_ID");
-  if (!token || !zone) return;
-  await fetch(`https://api.cloudflare.com/client/v4/zones/${zone}/purge_cache`, {
-    method: "POST",
-    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ files: [`${CDN_BASE}/${key}`] }),
-  });
 }
 
 // Reads the first bytes of an uploaded cover and checks that it is a real JPEG.
@@ -213,14 +200,23 @@ serve(async (req) => {
     const videoId = body.video_id;
     const { data: v } = await admin.from("service_video").select("id,owner_id,object_key,thumbnail_key").eq("id", videoId).maybeSingle();
     if (!v || v.owner_id !== user.id) return json({ error: "forbidden" }, 403);
-    await aws.fetch(r2Url(v.object_key), { method: "DELETE" }).catch(() => {});
-    const coverKey = v.thumbnail_key ?? thumbKeyFor(v.object_key); // also a cover never confirmed
-    if (coverKey) {
-      await aws.fetch(r2Url(coverKey), { method: "DELETE" }).catch((e) => console.warn("cover delete:", String(e)));
-      await purgeCdnCache(coverKey).catch((e) => console.warn("cover purge:", String(e)));
+    // Removing the row queues every file of the video (database trigger); the
+    // queue deletes them from R2 / Storage and clears the CDN cache, and keeps
+    // what fails for another attempt.
+    // A cover that was uploaded but never confirmed is not in the row: queue it too.
+    const unconfirmed = v.thumbnail_key ? null : thumbKeyFor(v.object_key);
+    if (unconfirmed) {
+      const { error } = await admin.from("deletion_jobs")
+        .upsert({ user_id: user.id, kind: "r2_object", key: unconfirmed }, { onConflict: "kind,key", ignoreDuplicates: true });
+      if (error) return json({ error: "db", detail: error.message }, 500);
     }
-    await purgeCdnCache(v.object_key).catch(() => {}); // drop it from the CDN edge cache too
-    await admin.from("service_video").delete().eq("id", videoId);
+    const { error: deleteError } = await admin.from("service_video").delete().eq("id", videoId);
+    if (deleteError) return json({ error: "db", detail: deleteError.message }, 500);
+    try {
+      console.log("video files:", JSON.stringify(await processDeletionJobs(admin, user.id)));
+    } catch (e) {
+      console.error("video files stay queued:", String(e));
+    }
     return json({ ok: true });
   }
 

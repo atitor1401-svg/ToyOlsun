@@ -16,8 +16,9 @@ try { VT = require('expo-video-thumbnails'); } catch (_e) { VT = null; }
 let Compressor: any = null;
 try { Compressor = require('react-native-compressor'); } catch (_e) { Compressor = null; }
 
-// Video and cover files never change under the same address.
-const CACHE_FOREVER = 'public, max-age=31536000, immutable';
+// One day: a deleted video must also disappear from phones and browsers soon
+// (their copies cannot be cleared from the server).
+const CACHE_ONE_DAY = 'public, max-age=86400';
 
 function reportCover(reason: unknown) {
   console.warn('Video cover failed:', reason);
@@ -29,7 +30,7 @@ async function putCover(uploadUrl: string, fileUri: string) {
   const res = await FileSystem.uploadAsync(uploadUrl, fileUri, {
     httpMethod: 'PUT',
     uploadType: FileSystem.FileSystemUploadType.BINARY_CONTENT,
-    headers: { 'Content-Type': 'image/jpeg', 'Cache-Control': CACHE_FOREVER },
+    headers: { 'Content-Type': 'image/jpeg', 'Cache-Control': CACHE_ONE_DAY },
   });
   if (res.status < 200 || res.status >= 300) throw new Error(`cover_upload_${res.status}`);
 }
@@ -93,7 +94,7 @@ export async function uploadServiceVideo(serviceId: number, fileUri: string, opt
     {
       httpMethod: 'PUT',
       uploadType: FileSystem.FileSystemUploadType.BINARY_CONTENT,
-      headers: { 'Content-Type': contentType, 'Cache-Control': CACHE_FOREVER },
+      headers: { 'Content-Type': contentType, 'Cache-Control': CACHE_ONE_DAY },
     },
     (p) => {
       if (opts.onProgress && p.totalBytesExpectedToSend > 0) {

@@ -3,8 +3,7 @@
 // deleted) and by push-worker (retries). R2 keys come from function secrets.
 import { AwsClient } from "npm:aws4fetch@1.0.20";
 import { jobResult } from "./deletionLogic.ts";
-
-const CDN_BASE = "https://cdn.toyolsun.world";
+import { purgeCdn } from "./cdnPurge.ts";
 
 function r2() {
   const account = Deno.env.get("R2_ACCOUNT_ID");
@@ -14,18 +13,6 @@ function r2() {
   if (!account || !accessKeyId || !secretAccessKey || !bucket) return null;
   const client = new AwsClient({ accessKeyId, secretAccessKey, service: "s3", region: "auto" });
   return { client, base: `https://${account}.r2.cloudflarestorage.com/${bucket}` };
-}
-
-async function purgeCdn(keys: string[]) {
-  const token = Deno.env.get("CF_PURGE_TOKEN");
-  const zone = Deno.env.get("CF_ZONE_ID");
-  if (!token || !zone || !keys.length) return;
-  const res = await fetch(`https://api.cloudflare.com/client/v4/zones/${zone}/purge_cache`, {
-    method: "POST",
-    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ files: keys.slice(0, 30).map((k) => `${CDN_BASE}/${k}`) }),
-  });
-  if (!res.ok) console.warn("CDN purge failed:", res.status);
 }
 
 async function deleteR2(store: NonNullable<ReturnType<typeof r2>>, key: string): Promise<string | null> {
@@ -54,7 +41,11 @@ export async function processDeletionJobs(db: any, userId: string | null = null)
   const videos = jobs.filter((j) => j.kind === "r2_object");
   const store = r2();
   for (const j of videos) results.set(j.id, store ? await deleteR2(store, j.key) : "r2_secrets_missing");
-  await purgeCdn(videos.filter((j) => results.get(j.id) === null).map((j) => j.key));
+  // A file is only "deleted" when the CDN has forgotten it too; otherwise the
+  // job stays queued (deleting a missing object again is harmless).
+  const gone = videos.filter((j) => results.get(j.id) === null);
+  const purgeFailure = await purgeCdn(gone.map((j) => j.key));
+  if (purgeFailure) for (const j of gone) results.set(j.id, purgeFailure);
 
   let done = 0;
   for (const j of jobs) {
