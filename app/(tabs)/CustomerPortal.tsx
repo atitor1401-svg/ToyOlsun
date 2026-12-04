@@ -24,6 +24,7 @@ import { CHAT_TEXT } from '@/components/chat/chatText';
 import { useUnreadCount } from '@/lib/chat';
 import { MAX_REVIEW_PHOTOS, pickAndUploadReviewPhotos } from '@/lib/reviewPhotos';
 import { Image } from 'expo-image';
+import ThumbImage from '@/components/ThumbImage';
 import { Colors as Brand } from '@/constants/brand';
 import PackageBuilder, { catLabel, catEmoji } from '@/components/PackageBuilder';
 import { getMyRequests, acceptOffer, deleteRequest, subscribeToRequests, type MyRequest } from '@/lib/marketplace';
@@ -954,7 +955,7 @@ export function ServiceReviews({ serviceId, lang }: { serviceId: string | number
             <View style={styles.photoRow}>
                 {photos.map(uri => (
                     <View key={uri}>
-                        <Image source={{ uri }} style={styles.photoThumb} contentFit="cover" />
+                        <ThumbImage uri={uri} style={styles.photoThumb} contentFit="cover" />
                         <TouchableOpacity style={styles.photoRemove} onPress={() => setPhotos(prev => prev.filter(p => p !== uri))} hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}>
                             <Feather name="x" size={12} color="#FFF" />
                         </TouchableOpacity>
@@ -992,7 +993,7 @@ export function ServiceReviews({ serviceId, lang }: { serviceId: string | number
                             <View style={styles.photoRow}>
                                 {r.images.map(uri => (
                                     <TouchableOpacity key={uri} onPress={() => setViewer(uri)} activeOpacity={0.85}>
-                                        <Image source={{ uri }} style={styles.photoThumb} contentFit="cover" />
+                                        <ThumbImage uri={uri} style={styles.photoThumb} contentFit="cover" />
                                     </TouchableOpacity>
                                 ))}
                             </View>

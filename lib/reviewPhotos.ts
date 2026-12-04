@@ -47,6 +47,15 @@ export async function pickAndUploadReviewPhotos(userId: string, alreadyChosen: n
         const path = `reviews/${userId}/${Date.now()}-${Math.floor(Math.random() * 1e6)}.jpg`;
         const { error } = await supabase.storage.from('images').upload(path, decode(base64), { contentType: 'image/jpeg', upsert: false });
         if (error) throw error;
+        // A small copy for the grid. If it fails the photo is still saved and
+        // ThumbImage shows the full one.
+        try {
+            const small = await ImageManipulator.manipulateAsync(asset.uri, [{ resize: { width: 400 } }], { compress: 0.5, format: ImageManipulator.SaveFormat.JPEG, base64: true });
+            const upload = await supabase.storage.from('images').upload(path.replace(/\.jpg$/, '_t.jpg'), decode(small.base64!), { contentType: 'image/jpeg', upsert: false, cacheControl: '31536000' });
+            if (upload.error) throw upload.error;
+        } catch (e) {
+            console.warn('Review thumbnail not uploaded:', e);
+        }
         const { data } = supabase.storage.from('images').getPublicUrl(path);
         if (data?.publicUrl) urls.push(data.publicUrl);
     }

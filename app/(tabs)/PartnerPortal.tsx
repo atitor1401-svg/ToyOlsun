@@ -309,11 +309,11 @@ const compressForUpload = async (uri: string): Promise<string> => {
     return base64;
 };
 
-// Small ~360px thumbnail (cheap to download & decode) for list/grid tiles.
+// Small ~400px thumbnail (cheap to download & decode) for list/grid tiles.
 const makeThumb = async (uri: string): Promise<string> => {
     const out = await ImageManipulator.manipulateAsync(
         uri,
-        [{ resize: { width: 360 } }],
+        [{ resize: { width: 400 } }],
         { compress: 0.4, format: ImageManipulator.SaveFormat.JPEG }
     );
     return FileSystem.readAsStringAsync(out.uri, { encoding: 'base64' });
