@@ -43,35 +43,17 @@ serve(async (req) => {
 
     const supabaseAdmin = createClient(Deno.env.get('SUPABASE_URL')!, SERVICE_ROLE_KEY);
 
-    let query = supabaseAdmin.from('push_tokens').select('token');
-    if (!all) query = query.in('user_id', user_ids);
-    const { data: tokenRows, error } = await query;
-    if (error) throw error;
-
-    const tokens = [...new Set((tokenRows || []).map((r: { token: string }) => r.token))];
-    if (tokens.length === 0) {
-      return new Response(JSON.stringify({ sent: 0, message: 'No matching push tokens found' }), {
-        status: 200,
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    // Queued in the outbox; push-worker sends, retries and checks receipts.
+    const run = crypto.randomUUID();
+    const targets: (string | null)[] = all ? [null] : [...new Set(user_ids as string[])];
+    for (const userId of targets) {
+      const { error } = await supabaseAdmin.rpc('enqueue_notification', {
+        p_recipient: userId, p_type: 'announcement', p_payload: {}, p_title: title, p_body: body,
+        p_dedupe_key: `announcement:${run}:${userId ?? 'all'}`, p_broadcast: userId === null,
       });
+      if (error) throw error;
     }
-
-    // Expo's push API accepts up to 100 messages per request.
-    const chunks: string[][] = [];
-    for (let i = 0; i < tokens.length; i += 100) chunks.push(tokens.slice(i, i + 100));
-
-    const results = [];
-    for (const chunk of chunks) {
-      const messages = chunk.map((to) => ({ to, title, body, sound: 'default' }));
-      const res = await fetch('https://exp.host/--/api/v2/push/send', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify(messages),
-      });
-      results.push(await res.json());
-    }
-
-    return new Response(JSON.stringify({ sent: tokens.length, results }), {
+    return new Response(JSON.stringify({ queued: targets.length }), {
       status: 200,
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     });

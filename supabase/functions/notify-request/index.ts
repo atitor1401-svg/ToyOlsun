@@ -7,9 +7,11 @@ const cors = {
 };
 
 // Called by the app right after a customer posts a package request. Finds the
-// approved partners serving the requested categories and sends them a push.
-// Only generic text is sent (no customer data), and the caller must be a
-// signed-in user. The service role stays server-side (env), never in the app.
+// approved partners serving the requested categories and queues one push per
+// partner (push-worker delivers it). Only generic text is sent (no customer
+// data), and the caller must be a signed-in user. With request_id the request
+// must belong to the caller; builds up to 1.2.1 send only the categories.
+// The service role stays server-side (env), never in the app.
 serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
   try {
@@ -23,33 +25,38 @@ serve(async (req) => {
     const { data: { user } } = await asUser.auth.getUser();
     if (!user) return new Response(JSON.stringify({ error: 'unauthorized' }), { status: 401, headers: { ...cors, 'Content-Type': 'application/json' } });
 
-    const { categories } = await req.json();
-    if (!Array.isArray(categories) || categories.length === 0) {
-      return new Response(JSON.stringify({ error: 'categories required' }), { status: 400, headers: { ...cors, 'Content-Type': 'application/json' } });
-    }
-
+    const reply = (body: unknown, status = 200) =>
+      new Response(JSON.stringify(body), { status, headers: { ...cors, 'Content-Type': 'application/json' } });
+    const input = await req.json();
+    const requestId = Number.isInteger(input.request_id) ? input.request_id as number : null;
     const admin = createClient(SUPABASE_URL, SERVICE);
-    const { data: svcs } = await admin.from('service').select('owner_id').in('category', categories).eq('status', 'approved');
-    const ownerIds = [...new Set((svcs || []).map((s: { owner_id: string }) => s.owner_id).filter(Boolean))];
-    if (ownerIds.length === 0) return new Response(JSON.stringify({ sent: 0 }), { status: 200, headers: { ...cors, 'Content-Type': 'application/json' } });
 
-    const { data: tokenRows } = await admin.from('push_tokens').select('token').in('user_id', ownerIds);
-    const tokens = [...new Set((tokenRows || []).map((r: { token: string }) => r.token))];
-    if (tokens.length === 0) return new Response(JSON.stringify({ sent: 0 }), { status: 200, headers: { ...cors, 'Content-Type': 'application/json' } });
-
-    const title = 'Yeni paket sorğusu 📦';
-    const body = 'Xidmətinizə uyğun yeni sorğu var — təklif verin!';
-    const chunks: string[][] = [];
-    for (let i = 0; i < tokens.length; i += 100) chunks.push(tokens.slice(i, i + 100));
-    for (const chunk of chunks) {
-      const messages = chunk.map((to) => ({ to, title, body, sound: 'default', data: { type: 'request' } }));
-      await fetch('https://exp.host/--/api/v2/push/send', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify(messages),
-      });
+    let categories: string[] = Array.isArray(input.categories) ? input.categories.map(String) : [];
+    if (requestId !== null) {
+      const { data: request, error } = await admin.from('customer_request')
+        .select('id, customer_request_item(category)').eq('id', requestId).eq('customer_id', user.id).maybeSingle();
+      if (error) throw error;
+      if (!request) return reply({ error: 'forbidden' }, 403);
+      categories = (request.customer_request_item || []).map((i: { category: string }) => i.category);
     }
-    return new Response(JSON.stringify({ sent: tokens.length }), { status: 200, headers: { ...cors, 'Content-Type': 'application/json' } });
+    if (categories.length === 0) return reply({ error: 'categories required' }, 400);
+
+    const { data: svcs, error: svcError } = await admin.from('service').select('owner_id').in('category', categories).eq('status', 'approved');
+    if (svcError) throw svcError;
+    const ownerIds = [...new Set((svcs || []).map((s: { owner_id: string }) => s.owner_id).filter((id: string) => id && id !== user.id))];
+
+    // Without a request id, repeats within the same minute count as one.
+    const key = requestId !== null ? `request:${requestId}`
+      : `request_legacy:${user.id}:${[...categories].sort().join(',')}:${Math.floor(Date.now() / 60000)}`;
+    for (const ownerId of ownerIds) {
+      const { error } = await admin.rpc('enqueue_notification', {
+        p_recipient: ownerId, p_type: 'request', p_payload: requestId !== null ? { id: requestId } : {},
+        p_title: 'Yeni paket sorğusu 📦', p_body: 'Xidmətinizə uyğun yeni sorğu var — təklif verin!',
+        p_dedupe_key: `${key}:${ownerId}`,
+      });
+      if (error) throw error;
+    }
+    return reply({ queued: ownerIds.length });
   } catch (error) {
     return new Response(JSON.stringify({ error: String((error as any)?.message || error) }), { status: 500, headers: { ...cors, 'Content-Type': 'application/json' } });
   }

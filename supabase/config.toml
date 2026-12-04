@@ -17,6 +17,12 @@ enabled = true
 verify_jwt = false
 entrypoint = "./functions/send-push/index.ts"
 
+[functions.push-worker]
+enabled = true
+# Called by the database only; the function itself requires the service_role key.
+verify_jwt = false
+entrypoint = "./functions/push-worker/index.ts"
+
 [functions.partner-apply]
 enabled = true
 # Public partner sign-up form (toyolsun.world/partnyor) → Telegram. No login.
