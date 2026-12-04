@@ -38,7 +38,6 @@ import MediaGrid from '@/components/MediaGrid';
 import VideoPlayer from '@/components/VideoPlayer';
 import Reanimated, { FadeInDown, FadeInRight } from 'react-native-reanimated';
 import SkeletonCard from '@/components/SkeletonCard';
-import { getServiceVideo, getPlaybackUrl } from '@/lib/videoUpload';
 import AvailabilityView from '@/components/calendar/AvailabilityView';
 import { useCalendarLocale } from '@/components/calendar/calendarLocale';
 import ChatThread from '@/components/chat/ChatThread';
@@ -682,6 +681,11 @@ export default function LuxuryApp() {
     const loadingServices = !catalog.data && (catalog.loading || !catalog.error);
     const loadError = !catalog.data && !!catalog.error;
     const reviewSummaries = useResource(reviewsResource).data ?? NO_REVIEWS;
+    // Video covers are fetched ahead, so "details" shows them at once.
+    useEffect(() => {
+        const covers = Object.values(videoMap).flat().map(v => v.poster).filter((u): u is string => !!u);
+        if (covers.length) Image.prefetch(covers, 'memory-disk').catch(e => console.warn('Covers not prefetched:', e));
+    }, [videoMap]);
     const [refreshing, setRefreshing] = useState<boolean>(false);
     const onRefresh = useCallback(() => {
         setRefreshing(true);
@@ -1852,7 +1856,7 @@ const sendToTelegram = async (promo: PromoState | null, items: ServiceItem[]): P
                                                     </TouchableOpacity>
                                                 ) : (
                                                     <View style={{ width: width - 40 }}>
-                                                        <VideoPlayer source={m.vid?.url} poster={m.vid?.poster || imgs[0]} width={width - 40} active={viewerIndex === i} />
+                                                        <VideoPlayer videoId={m.vid?.id} poster={m.vid?.poster || imgs[0]} width={width - 40} active={viewerIndex === i} />
                                                     </View>
                                                 )}
                                             </View>

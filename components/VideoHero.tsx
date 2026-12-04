@@ -1,5 +1,5 @@
 import React from 'react';
-import { View, Text, Pressable, StyleSheet } from 'react-native';
+import { View, Text, Pressable, StyleSheet, ActivityIndicator } from 'react-native';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
@@ -10,6 +10,10 @@ type Props = {
   /** e.g. "0:18" — shown bottom-right */
   duration?: string;
   onPress?: () => void;
+  /** the video address is being fetched */
+  busy?: boolean;
+  /** the video could not be loaded: pressing tries again */
+  failed?: boolean;
 };
 
 /**
@@ -17,7 +21,7 @@ type Props = {
  * This is the DESIGN (poster + play button + badges). Actual playback is a
  * native module (expo-video) wired in the build — tapping here calls onPress.
  */
-export default function VideoHero({ poster, width, duration, onPress }: Props) {
+export default function VideoHero({ poster, width, duration, onPress, busy, failed }: Props) {
   const [pressed, setPressed] = React.useState(false);
   return (
     <Pressable
@@ -27,7 +31,7 @@ export default function VideoHero({ poster, width, duration, onPress }: Props) {
       style={{ width, aspectRatio: 4 / 5, borderRadius: 12, overflow: 'hidden', backgroundColor: '#1a1410' }}
     >
       {poster ? (
-        <Image source={{ uri: poster }} style={StyleSheet.absoluteFill} contentFit="cover" transition={250} />
+        <Image source={{ uri: poster }} style={StyleSheet.absoluteFill} contentFit="cover" cachePolicy="memory-disk" transition={250} />
       ) : null}
 
       {/* Soft top + bottom scrim so the controls stay readable on any photo */}
@@ -42,7 +46,11 @@ export default function VideoHero({ poster, width, duration, onPress }: Props) {
         <View style={[styles.halo, pressed && styles.haloPressed]}>
           <View style={styles.btn}>
             {/* optical centering: nudge the triangle slightly right */}
-            <Ionicons name="play" size={30} color="#1a1410" style={{ marginLeft: 3 }} />
+            {busy ? (
+              <ActivityIndicator color="#1a1410" />
+            ) : (
+              <Ionicons name={failed ? 'refresh' : 'play'} size={30} color="#1a1410" style={{ marginLeft: failed ? 0 : 3 }} />
+            )}
           </View>
         </View>
       </View>
