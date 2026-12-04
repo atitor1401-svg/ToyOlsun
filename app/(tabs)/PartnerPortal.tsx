@@ -13,9 +13,10 @@ import * as FileSystem from 'expo-file-system/legacy';
 import { decode } from 'base64-arraybuffer';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '@/lib/auth/AuthProvider';
-import { registerForPushNotificationsAsync, sendLocalTestNotification, getNotificationPermissionStatus, unregisterPushTokenForUser } from '../../lib/notifications';
+import { syncPushToken, sendLocalTestNotification, getNotificationPermissionStatus } from '../../lib/notifications';
+import type { PortalTarget } from '@/lib/pushRoute';
 import { uploadServiceVideo, deleteServiceVideo, getServiceVideos, localVideoThumb, MAX_VIDEO_SIZE } from '../../lib/videoUpload';
-import { getPartnerRequestItems, makeOffer, withdrawOffer, type PartnerRequestItem } from '../../lib/marketplace';
+import { getPartnerRequestItems, makeOffer, withdrawOffer, subscribeToRequests, type PartnerRequestItem } from '../../lib/marketplace';
 import { catLabel, catEmoji } from '@/components/PackageBuilder';
 import { AdBanner } from '@/components/AdBanner';
 import { Button } from '@/components/ui/Button';
@@ -1116,11 +1117,18 @@ const PR_T = {
     en: { tab: 'Requests', empty: 'No matching requests yet', emptySub: 'When customers send a package request, it will appear here.', max: 'Customer max', makeOffer: 'Make offer', yourOffer: 'Your offer', edit: 'Edit', withdraw: 'Withdraw', offered: 'Sent', accepted: '✓ Accepted', declined: 'Declined', title: 'Make an offer', price: 'Your price (AZN)', msg: 'Note (optional)', send: 'Send', cancel: 'Cancel' },
 };
 
-function Dashboard({ lang, onClose }: { lang: Language; onClose: () => void }) {
-    const { userId, user } = useAuth();
+function Dashboard({ lang, onClose, target }: { lang: Language; onClose: () => void; target?: PortalTarget | null }) {
+    const { userId, user, signOut } = useAuth();
     const insets = useSafeAreaInsets();
     const t = PORTAL_TEXT[lang];
-    const [activeTab, setActiveTab] = useState<'services' | 'orders' | 'messages' | 'requests'>('services');
+    type PartnerTab = 'services' | 'orders' | 'messages' | 'requests';
+    const [activeTab, setActiveTab] = useState<PartnerTab>((target?.tab as PartnerTab) ?? 'services');
+    // A tapped notification switches the tab (state adjusted during render).
+    const [seenTarget, setSeenTarget] = useState(target?.nonce);
+    if (target && target.nonce !== seenTarget) {
+        setSeenTarget(target.nonce);
+        setActiveTab(target.tab as PartnerTab);
+    }
     const [reqItems, setReqItems] = useState<PartnerRequestItem[]>([]);
     const [reqLoading, setReqLoading] = useState(false);
     const [offerTarget, setOfferTarget] = useState<PartnerRequestItem | null>(null);
@@ -1131,7 +1139,11 @@ function Dashboard({ lang, onClose }: { lang: Language; onClose: () => void }) {
         setReqLoading(true);
         getPartnerRequestItems().then(setReqItems).catch(() => {}).finally(() => setReqLoading(false));
     }, []);
-    useEffect(() => { loadReqItems(); }, [loadReqItems]);
+    useEffect(() => { loadReqItems(); }, [loadReqItems, target?.nonce]);
+    // The red badge on "Sorğular" updates without restarting (silent refresh).
+    useEffect(() => subscribeToRequests(() => {
+        getPartnerRequestItems().then(setReqItems).catch((e) => console.warn('Requests not refreshed:', e));
+    }), []);
     const pr = PR_T[lang];
     const newReqCount = reqItems.filter((it) => !it.myOffer).length;
     const submitOffer = async () => {
@@ -1167,13 +1179,8 @@ function Dashboard({ lang, onClose }: { lang: Language; onClose: () => void }) {
     const handleEnableNotifications = async () => {
         setNotifStatus('loading');
         try {
-            const { granted, token } = await registerForPushNotificationsAsync();
-            if (!granted) { setNotifStatus('denied'); return; }
-            if (token) {
-                if (userId) {
-                    await supabase.from('push_tokens').upsert({ user_id: userId, token, platform: Platform.OS }, { onConflict: 'token' });
-                }
-            }
+            await syncPushToken();
+            if (await getNotificationPermissionStatus() !== 'granted') { setNotifStatus('denied'); return; }
             await sendLocalTestNotification();
             setNotifStatus('granted');
         } catch (e) {
@@ -1198,7 +1205,7 @@ function Dashboard({ lang, onClose }: { lang: Language; onClose: () => void }) {
         setOrdersLoading(false);
     }, [userId]);
 
-    useEffect(() => { loadServices(); loadOrders(); }, [loadServices, loadOrders]);
+    useEffect(() => { loadServices(); loadOrders(); }, [loadServices, loadOrders, target?.nonce]);
 
     const markOrderContacted = async (orderId: string) => {
         const { error } = await supabase.from('orders').update({ status: 'contacted' }).eq('id', orderId);
@@ -1324,7 +1331,7 @@ function Dashboard({ lang, onClose }: { lang: Language; onClose: () => void }) {
                     <IconButton icon="log-out" onPress={() => {
                         Alert.alert(t.logout, t.logoutConfirmMsg, [
                             { text: t.logoutNo, style: 'cancel' },
-                            { text: t.logoutYes, style: 'destructive', onPress: async () => { await unregisterPushTokenForUser(); await supabase.auth.signOut(); await signOutGoogle(); } },
+                            { text: t.logoutYes, style: 'destructive', onPress: async () => { await signOut(); } },
                         ]);
                     }} />
                     <IconButton icon="x" onPress={onClose} />
@@ -1419,7 +1426,7 @@ function Dashboard({ lang, onClose }: { lang: Language; onClose: () => void }) {
                 </ScrollView>
             ) : activeTab === 'messages' ? (
                 <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 100 }} showsVerticalScrollIndicator={false}>
-                    {userId ? <ConversationList role="partner" userId={userId} lang={lang} showTitle={false} /> : <ActivityIndicator color="#D4AF37" style={{ marginTop: 30 }} />}
+                    {userId ? <ConversationList role="partner" userId={userId} lang={lang} showTitle={false} open={target?.conversationId ? { id: target.conversationId, nonce: target.nonce } : null} /> : <ActivityIndicator color="#D4AF37" style={{ marginTop: 30 }} />}
                 </ScrollView>
             ) : activeTab === 'requests' ? (
                 <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 100 }} showsVerticalScrollIndicator={false}>
@@ -1610,7 +1617,7 @@ function Dashboard({ lang, onClose }: { lang: Language; onClose: () => void }) {
     );
 }
 
-export default function PartnerPortal({ lang, visible, onClose }: { lang: Language; visible: boolean; onClose: () => void }) {
+export default function PartnerPortal({ lang, visible, onClose, target }: { lang: Language; visible: boolean; onClose: () => void; target?: PortalTarget | null }) {
     const auth = useAuth();
     const inCabinet = auth.status === 'authed' && auth.role === 'partner';
     // Session or role not known yet: neutral screen, no sign-in form, no cabinet.
@@ -1631,11 +1638,11 @@ export default function PartnerPortal({ lang, visible, onClose }: { lang: Langua
                     <View>
                         <ActivityIndicator color="#D4AF37" style={{ marginTop: 60 }} />
                         {auth.status === 'error' && auth.userId && (
-                            <IconButton icon="log-out" onPress={async () => { await unregisterPushTokenForUser(); await supabase.auth.signOut(); await signOutGoogle(); }} style={{ alignSelf: 'center', marginTop: 24 }} />
+                            <IconButton icon="log-out" onPress={auth.signOut} style={{ alignSelf: 'center', marginTop: 24 }} />
                         )}
                     </View>
                 ) : inCabinet ? (
-                    <Dashboard key={auth.userId} lang={lang} onClose={onClose} />
+                    <Dashboard key={auth.userId} lang={lang} onClose={onClose} target={target} />
                 ) : (
                     <AuthScreen lang={lang} onAuthed={() => { /* session listener updates state */ }} />
                 )}

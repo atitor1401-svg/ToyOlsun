@@ -5,6 +5,8 @@ import { AppState } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { Session } from '@supabase/supabase-js';
 import { supabase } from '../supabase';
+import { subscribeToPushTokenChanges, syncPushToken, unregisterPushTokenForUser } from '../notifications';
+import { signOutGoogle } from '../socialAuth';
 import { authReducer, initialAuthState, isRole, type AuthState, type AuthUser, type Profile, type Role } from './authState';
 
 // What the person chose on the sign-in screen. Kept on the phone until the
@@ -38,6 +40,8 @@ export type SignInResult =
 
 type AuthContextValue = AuthState & {
     signInAs: (options: SignInOptions) => Promise<SignInResult>;
+    /** Log-out: releases this device's push token while still signed in. */
+    signOut: () => Promise<void>;
 };
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -257,6 +261,27 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         }
     }, []);
 
-    const value = useMemo(() => ({ ...state, signInAs }), [state, signInAs]);
+    // The one place that links this device to the account: on start and on
+    // every change of person (signed in, switched, signed out, deleted).
+    const pushOwner = status === 'authed' ? userId : status === 'guest' ? null : undefined;
+    const pushPending = useRef(false);
+    useEffect(() => {
+        if (pushOwner === undefined) return; // not known yet
+        let alive = true;
+        const sync = () => syncPushToken().then(ok => { if (alive) pushPending.current = !ok; });
+        sync();
+        const unsubscribeToken = subscribeToPushTokenChanges();
+        const appState = AppState.addEventListener('change', s => { if (s === 'active' && pushPending.current) sync(); });
+        return () => { alive = false; unsubscribeToken(); appState.remove(); };
+    }, [pushOwner]);
+
+    const signOut = useCallback(async () => {
+        await unregisterPushTokenForUser();
+        const { error } = await supabase.auth.signOut();
+        if (error) console.warn('Sign-out:', error.message);
+        await signOutGoogle();
+    }, []);
+
+    const value = useMemo(() => ({ ...state, signInAs, signOut }), [state, signInAs, signOut]);
     return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

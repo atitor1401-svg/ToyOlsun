@@ -9,7 +9,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { metaEvents } from '@/lib/metaEvents';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '@/lib/auth/AuthProvider';
-import { registerForPushNotificationsAsync, sendLocalTestNotification, getNotificationPermissionStatus, unregisterPushTokenForUser } from '../../lib/notifications';
+import { syncPushToken, sendLocalTestNotification, getNotificationPermissionStatus } from '../../lib/notifications';
+import type { PortalTarget } from '@/lib/pushRoute';
 import { AdBanner } from '@/components/AdBanner';
 import { Button } from '@/components/ui/Button';
 import { IconButton } from '@/components/ui/IconButton';
@@ -23,7 +24,7 @@ import { MAX_REVIEW_PHOTOS, pickAndUploadReviewPhotos } from '@/lib/reviewPhotos
 import { Image } from 'expo-image';
 import { Colors as Brand } from '@/constants/brand';
 import PackageBuilder, { catLabel, catEmoji } from '@/components/PackageBuilder';
-import { getMyRequests, acceptOffer, deleteRequest, type MyRequest } from '@/lib/marketplace';
+import { getMyRequests, acceptOffer, deleteRequest, subscribeToRequests, type MyRequest } from '@/lib/marketplace';
 import type { Language } from './index';
 
 import { premiumStyles } from '@/lib/typography';
@@ -443,10 +444,16 @@ const PK_T = {
     en: { tab: 'My packages', newBtn: '＋ Build a package', empty: 'No requests yet', emptySub: 'Build your package — matching partners will send offers.', waiting: 'Waiting for offers…', offer: 'offers', accepted: '✓ Accepted', accept: 'Accept', max: 'max', del: 'Delete request', delC: 'Delete this request?', cancel: 'Cancel', open: 'Open', closed: 'Closed' },
 };
 
-function CustomerDashboard({ lang, onClose }: { lang: Language; onClose: () => void }) {
-    const { userId, user } = useAuth();
+function CustomerDashboard({ lang, onClose, target }: { lang: Language; onClose: () => void; target?: PortalTarget | null }) {
+    const { userId, user, signOut } = useAuth();
     const t = CUSTOMER_TEXT[lang];
-    const [tab, setTab] = useState<'orders' | 'messages' | 'requests'>('requests');
+    const [tab, setTab] = useState<'orders' | 'messages' | 'requests'>((target?.tab as 'orders' | 'messages' | 'requests') ?? 'requests');
+    // A tapped notification switches the tab (state adjusted during render).
+    const [seenTarget, setSeenTarget] = useState(target?.nonce);
+    if (target && target.nonce !== seenTarget) {
+        setSeenTarget(target.nonce);
+        setTab(target.tab as 'orders' | 'messages' | 'requests');
+    }
     const [showBuilder, setShowBuilder] = useState(false);
     const [myRequests, setMyRequests] = useState<MyRequest[]>([]);
     const [reqLoading, setReqLoading] = useState(false);
@@ -454,7 +461,11 @@ function CustomerDashboard({ lang, onClose }: { lang: Language; onClose: () => v
         setReqLoading(true);
         getMyRequests().then(setMyRequests).catch(() => {}).finally(() => setReqLoading(false));
     }, []);
-    useEffect(() => { if (tab === 'requests') loadRequests(); }, [tab, loadRequests]);
+    useEffect(() => { if (tab === 'requests') loadRequests(); }, [tab, loadRequests, target?.nonce]);
+    // New offers appear without restarting (silent refresh, no spinner).
+    useEffect(() => subscribeToRequests(() => {
+        getMyRequests().then(setMyRequests).catch((e) => console.warn('Requests not refreshed:', e));
+    }), []);
     const pk = PK_T[lang];
     const onAcceptOffer = (o: MyRequest['offers'][number]) => {
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
@@ -484,13 +495,8 @@ function CustomerDashboard({ lang, onClose }: { lang: Language; onClose: () => v
     const handleEnableNotifications = async () => {
         setNotifStatus('loading');
         try {
-            const { granted, token } = await registerForPushNotificationsAsync();
-            if (!granted) { setNotifStatus('denied'); return; }
-            if (token) {
-                if (userId) {
-                    await supabase.from('push_tokens').upsert({ user_id: userId, token, platform: Platform.OS }, { onConflict: 'token' });
-                }
-            }
+            await syncPushToken();
+            if (await getNotificationPermissionStatus() !== 'granted') { setNotifStatus('denied'); return; }
             await sendLocalTestNotification();
             setNotifStatus('granted');
         } catch (e) {
@@ -507,7 +513,7 @@ function CustomerDashboard({ lang, onClose }: { lang: Language; onClose: () => v
         setLoading(false);
     }, [userId]);
 
-    useEffect(() => { loadOrders(); }, [loadOrders]);
+    useEffect(() => { loadOrders(); }, [loadOrders, target?.nonce]);
 
     const handleCancelOrder = async () => {
         if (!cancelTarget) return;
@@ -554,7 +560,7 @@ function CustomerDashboard({ lang, onClose }: { lang: Language; onClose: () => v
     const handleLogoutPress = () => {
         Alert.alert(t.logoutConfirmTitle, t.logoutConfirmMsg, [
             { text: t.logoutNo, style: 'cancel' },
-            { text: t.logoutYes, style: 'destructive', onPress: async () => { await unregisterPushTokenForUser(); await supabase.auth.signOut(); await signOutGoogle(); } },
+            { text: t.logoutYes, style: 'destructive', onPress: async () => { await signOut(); } },
         ]);
     };
 
@@ -588,7 +594,7 @@ function CustomerDashboard({ lang, onClose }: { lang: Language; onClose: () => v
 
             {tab === 'messages' ? (
                 <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 40 }} showsVerticalScrollIndicator={false}>
-                    {userId ? <ConversationList role="customer" userId={userId} lang={lang} showTitle={false} /> : <ActivityIndicator color="#D4AF37" style={{ marginTop: 30 }} />}
+                    {userId ? <ConversationList role="customer" userId={userId} lang={lang} showTitle={false} open={target?.conversationId ? { id: target.conversationId, nonce: target.nonce } : null} /> : <ActivityIndicator color="#D4AF37" style={{ marginTop: 30 }} />}
                 </ScrollView>
             ) : tab === 'requests' ? (
                 <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 40 }} showsVerticalScrollIndicator={false}>
@@ -978,7 +984,7 @@ export function ServiceReviews({ serviceId, lang }: { serviceId: string | number
 // ============================================================
 // ROOT EXPORT — modal wrapper (mirrors PartnerPortal's pattern)
 // ============================================================
-export default function CustomerPortal({ lang, visible, onClose }: { lang: Language; visible: boolean; onClose: () => void }) {
+export default function CustomerPortal({ lang, visible, onClose, target }: { lang: Language; visible: boolean; onClose: () => void; target?: PortalTarget | null }) {
     const auth = useAuth();
     const inCabinet = auth.status === 'authed' && auth.role === 'customer';
     // Session or role not known yet: neutral screen, no sign-in form, no cabinet.
@@ -998,11 +1004,11 @@ export default function CustomerPortal({ lang, visible, onClose }: { lang: Langu
                     <View>
                         <ActivityIndicator color="#D4AF37" style={{ marginTop: 60 }} />
                         {auth.status === 'error' && auth.userId && (
-                            <IconButton icon="log-out" onPress={async () => { await unregisterPushTokenForUser(); await supabase.auth.signOut(); await signOutGoogle(); }} style={{ alignSelf: 'center', marginTop: 24 }} />
+                            <IconButton icon="log-out" onPress={auth.signOut} style={{ alignSelf: 'center', marginTop: 24 }} />
                         )}
                     </View>
                 ) : inCabinet ? (
-                    <CustomerDashboard key={auth.userId} lang={lang} onClose={onClose} />
+                    <CustomerDashboard key={auth.userId} lang={lang} onClose={onClose} target={target} />
                 ) : (
                     <CustomerAuthScreen lang={lang} onAuthed={() => { /* session listener updates state */ }} />
                 )}

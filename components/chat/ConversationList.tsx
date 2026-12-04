@@ -9,13 +9,23 @@ import { type ChatRole, type Conversation, listConversations, subscribeToConvers
 import ChatThread from './ChatThread';
 import { CHAT_TEXT, formatChatTime } from './chatText';
 
-type Props = { role: ChatRole; userId: string; lang: Language; showTitle?: boolean };
+type Props = {
+    role: ChatRole; userId: string; lang: Language; showTitle?: boolean;
+    /** Opens this conversation once (from a tapped notification). */
+    open?: { id: number; nonce: number } | null;
+};
 
-export default function ConversationList({ role, userId, lang, showTitle = true }: Props) {
+export default function ConversationList({ role, userId, lang, showTitle = true, open: requested = null }: Props) {
     const t = CHAT_TEXT[lang];
     const [items, setItems] = useState<Conversation[]>([]);
     const [loading, setLoading] = useState(true);
     const [open, setOpen] = useState<Conversation | null>(null);
+    const [handled, setHandled] = useState<number | null>(null);
+    // The list only holds this user's conversations, so a foreign id opens nothing.
+    if (requested && requested.nonce !== handled) {
+        const match = items.find(c => c.id === requested.id);
+        if (match) { setHandled(requested.nonce); setOpen(match); }
+    }
 
     const refresh = useCallback(() => {
         listConversations(role, userId)

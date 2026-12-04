@@ -8,7 +8,6 @@ import {
 import * as Haptics from 'expo-haptics';
 import * as ExpoLinking from 'expo-linking';
 import { supabase } from '../../lib/supabase';
-import { registerPushTokenForUser } from '../../lib/notifications';
 import { sendOrderToTelegram, flushPendingOrderTelegrams } from '../../lib/orderTelegram';
 import { useWindowDimensions, ActivityIndicator, RefreshControl, Dimensions } from 'react-native';
 import { useSafeAreaInsets, SafeAreaView } from 'react-native-safe-area-context';
@@ -47,6 +46,8 @@ import ChatThread from '@/components/chat/ChatThread';
 import { useRememberedCovers } from '@/lib/coverCache';
 import { thumbOf } from '@/lib/imageThumb';
 import { useAuth } from '@/lib/auth/AuthProvider';
+import { usePushNavigation } from '@/lib/usePushNavigation';
+import type { PortalTarget } from '@/lib/pushRoute';
 
 // Welcome-card photos built into the app: shown on a first launch without
 // internet, before any photo has been loaded from the server.
@@ -690,22 +691,6 @@ export default function LuxuryApp() {
     const { width } = useWindowDimensions();
     const t = TRANSLATIONS[lang];
 
-    // Registers the push token here only (not also in PartnerPortal/
-    // CustomerPortal, which are always mounted alongside this screen) —
-    // doing it from all three at once caused concurrent duplicate upserts
-    // of the same token and intermittent RLS errors in the logs.
-    // Runs once at start and again whenever another account signs in.
-    const pushLinkedTo = React.useRef<string | null | undefined>(undefined);
-    useEffect(() => {
-        if (auth.status !== 'authed' && auth.status !== 'guest') return;
-        const id = auth.status === 'authed' ? auth.userId : null;
-        const previous = pushLinkedTo.current;
-        pushLinkedTo.current = id;
-        // Signing out only unregisters (done by the portal that signs out).
-        if (previous !== undefined && (id === null || id === previous)) return;
-        registerPushTokenForUser(id);
-    }, [auth.status, auth.userId]);
-
     // Re-sends any order notification that failed earlier (e.g. no signal at
     // checkout) when the app opens or comes back to the foreground.
     useEffect(() => {
@@ -1229,6 +1214,27 @@ const sendToTelegram = async (promo: PromoState | null, items: ServiceItem[]): P
         return () => sub.remove();
     }, [services]);
 
+    // Tapped notifications: open the right screen once the account is known.
+    const [portalTarget, setPortalTarget] = useState<PortalTarget | null>(null);
+    usePushNavigation(services, {
+        portal: (role, target) => {
+            setChat(null);
+            setDetailModalVisible(false);
+            setPortalTarget(target);
+            setShowPartnerPortal(role === 'partner');
+            setShowCustomerPortal(role === 'customer');
+        },
+        service: (item) => {
+            setShowPartnerPortal(false);
+            setShowCustomerPortal(false);
+            setSelectedEventType(prev => prev ?? 'wedding');
+            setActiveTab('catalog');
+            openDetail(item);
+        },
+    });
+    const closePartnerPortal = () => { setShowPartnerPortal(false); setPortalTarget(null); };
+    const closeCustomerPortal = () => { setShowCustomerPortal(false); setPortalTarget(null); };
+
     const getEventTitle = useCallback(() => {
         switch (selectedEventType) {
             case 'wedding': return t.weddingTitle;
@@ -1306,8 +1312,8 @@ const sendToTelegram = async (promo: PromoState | null, items: ServiceItem[]): P
                     <Text style={[styles.partnerContactHint, authPending && styles.authPendingHidden]} maxFontSizeMultiplier={1.15}>{t.partnerContactHint}</Text>
                 )}
                 </ScrollView>
-                <PartnerPortal lang={lang} visible={showPartnerPortal} onClose={() => setShowPartnerPortal(false)} />
-                <CustomerPortal lang={lang} visible={showCustomerPortal} onClose={() => setShowCustomerPortal(false)} />
+                <PartnerPortal lang={lang} visible={showPartnerPortal} onClose={closePartnerPortal} target={portalTarget} />
+                <CustomerPortal lang={lang} visible={showCustomerPortal} onClose={closeCustomerPortal} target={portalTarget} />
             </SafeAreaView>
         );
     }
@@ -1948,7 +1954,8 @@ const sendToTelegram = async (promo: PromoState | null, items: ServiceItem[]): P
                 </TouchableOpacity>
             </Modal>
 
-            <PartnerPortal lang={lang} visible={showPartnerPortal} onClose={() => setShowPartnerPortal(false)} />
+            <PartnerPortal lang={lang} visible={showPartnerPortal} onClose={closePartnerPortal} target={portalTarget} />
+            <CustomerPortal lang={lang} visible={showCustomerPortal} onClose={closeCustomerPortal} target={portalTarget} />
         </SafeAreaView>
     );
 }

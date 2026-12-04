@@ -33,7 +33,9 @@ export async function createRequest(input: { event_date?: string | null; note?: 
   if (e2) throw e2;
   // Notify matching partners by push (fire-and-forget; never blocks the request).
   const cats = Array.from(new Set(input.items.map((i) => i.category)));
-  supabase.functions.invoke('notify-request', { body: { categories: cats } }).catch(() => {});
+  supabase.functions.invoke('notify-request', { body: { categories: cats, request_id: reqId } })
+    .then(({ error }) => { if (error) console.warn('Partners were not notified:', error.message); })
+    .catch((e) => console.warn('Partners were not notified:', e));
   return reqId;
 }
 
@@ -75,6 +77,18 @@ export async function closeRequest(id: number): Promise<void> {
 
 export async function deleteRequest(id: number): Promise<void> {
   await supabase.from('customer_request').delete().eq('id', id);
+}
+
+// Live changes to requests and offers visible to the signed-in user (rows are
+// filtered by RLS). Each subscription gets its own channel name.
+let requestChannelSeq = 0;
+export function subscribeToRequests(onChange: () => void): () => void {
+  const channel = supabase
+    .channel(`requests:${++requestChannelSeq}:${Date.now()}`)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'request_offer' }, () => onChange())
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'customer_request_item' }, () => onChange())
+    .subscribe();
+  return () => { supabase.removeChannel(channel); };
 }
 
 // ------------------------- Partner side -------------------------
