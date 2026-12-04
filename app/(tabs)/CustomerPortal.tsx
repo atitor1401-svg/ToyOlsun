@@ -794,6 +794,9 @@ export function ServiceReviews({ serviceId, lang }: { serviceId: string | number
     const [loading, setLoading] = useState(true);
     const [newComment, setNewComment] = useState('');
     const [submitting, setSubmitting] = useState(false);
+    const sendingReview = React.useRef(false); // a double tap must not post twice
+    const liking = React.useRef(new Set<string>());
+    const [loadFailed, setLoadFailed] = useState(false);
     const auth = useAuth();
     const userId = auth.status === 'authed' ? auth.userId : null;
     const [errorMsg, setErrorMsg] = useState('');
@@ -817,13 +820,15 @@ export function ServiceReviews({ serviceId, lang }: { serviceId: string | number
 
     const loadReviews = useCallback(async () => {
         setLoading(true);
-        const { data: reviewRows } = await supabase
+        const { data: reviewRows, error: loadError } = await supabase
             .from('customer_reviews')
             .select('*') // '*' so older databases without the images column still work
             .eq('service_id', serviceId)
             .order('created_at', { ascending: false });
 
-        if (!reviewRows) { setReviews([]); setLoading(false); return; }
+        // A failure is not "no comments": say so and offer another try.
+        if (loadError || !reviewRows) { console.warn('Reviews not loaded:', loadError?.message); setLoadFailed(true); setLoading(false); return; }
+        setLoadFailed(false);
 
         const { data: likeRows } = await supabase
             .from('review_likes')
@@ -849,6 +854,8 @@ export function ServiceReviews({ serviceId, lang }: { serviceId: string | number
         if (!userId) { setErrorMsg(t.loginRequiredForReview); return; }
         if (!newComment.trim()) return;
         if (containsBannedWords(newComment)) { setErrorMsg(t.reviewBanned); return; }
+        if (sendingReview.current) return;
+        sendingReview.current = true;
 
         setSubmitting(true);
         try {
@@ -870,6 +877,7 @@ export function ServiceReviews({ serviceId, lang }: { serviceId: string | number
             console.error('Review submit error:', e);
             Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
         } finally {
+            sendingReview.current = false;
             setSubmitting(false);
         }
     };
@@ -893,7 +901,19 @@ export function ServiceReviews({ serviceId, lang }: { serviceId: string | number
         ]);
     };
 
+    // One like request per comment at a time; the card preview is refreshed after.
     const handleToggleLike = async (review: ReviewItem) => {
+        if (!userId || liking.current.has(review.id)) return;
+        liking.current.add(review.id);
+        try {
+            await toggleLike(review);
+            reviewsResource.invalidate();
+        } finally {
+            liking.current.delete(review.id);
+        }
+    };
+
+    const toggleLike = async (review: ReviewItem) => {
         if (!userId) return;
         if (review.liked_by_me) {
             setReviews(prev => prev.map(r => r.id === review.id ? { ...r, liked_by_me: false, like_count: r.like_count - 1 } : r));
@@ -949,6 +969,10 @@ export function ServiceReviews({ serviceId, lang }: { serviceId: string | number
 
             {loading ? (
                 <ActivityIndicator color="#D4AF37" style={{ marginTop: 16 }} />
+            ) : loadFailed ? (
+                <TouchableOpacity onPress={loadReviews}>
+                    <Text style={styles.noReviewsText}>{t.authError} ↻</Text>
+                </TouchableOpacity>
             ) : reviews.length === 0 ? (
                 <Text style={styles.noReviewsText}>{t.noReviews}</Text>
             ) : (

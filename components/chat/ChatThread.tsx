@@ -35,6 +35,8 @@ export default function ChatThread({ visible, conversationId, userId, role, titl
     const [draft, setDraft] = useState('');
     const [sending, setSending] = useState(false);
     const [error, setError] = useState('');
+    const [loadFailed, setLoadFailed] = useState(false);
+    const [reload, setReload] = useState(0);
     const listRef = useRef<FlatList<Message>>(null);
 
     const addMessage = useCallback((m: Message) => {
@@ -46,9 +48,10 @@ export default function ChatThread({ visible, conversationId, userId, role, titl
         let alive = true;
         setLoading(true);
         setError('');
+        setLoadFailed(false);
         fetchMessages(conversationId)
             .then(list => { if (alive) setMessages(list); })
-            .catch(() => { if (alive) setMessages([]); })
+            .catch(e => { console.warn('Messages not loaded:', e); if (alive) { setMessages([]); setLoadFailed(true); } })
             .finally(() => { if (alive) setLoading(false); });
         markConversationRead(conversationId);
 
@@ -61,7 +64,7 @@ export default function ChatThread({ visible, conversationId, userId, role, titl
                 .catch(e => console.warn('Messages not refreshed:', e));
         });
         return () => { alive = false; unsubscribe(); };
-    }, [visible, conversationId, userId, addMessage]);
+    }, [visible, conversationId, userId, addMessage, reload]);
 
     useEffect(() => {
         if (messages.length) requestAnimationFrame(() => listRef.current?.scrollToEnd({ animated: true }));
@@ -112,6 +115,10 @@ export default function ChatThread({ visible, conversationId, userId, role, titl
                 <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
                     {loading ? (
                         <ActivityIndicator color={Colors.gold} style={{ marginTop: 40 }} />
+                    ) : loadFailed ? (
+                        <View style={{ flex: 1, alignItems: 'center', paddingTop: 40 }}>
+                            <IconButton icon="refresh-cw" onPress={() => setReload(n => n + 1)} />
+                        </View>
                     ) : (
                         <FlatList
                             ref={listRef}

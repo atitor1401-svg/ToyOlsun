@@ -7,6 +7,7 @@ import { Colors } from '@/constants/brand';
 import type { Language } from '@/app/(tabs)/index';
 import { type ChatRole, type Conversation, listConversations, subscribeToConversations, unreadFor } from '@/lib/chat';
 import ChatThread from './ChatThread';
+import { IconButton } from '@/components/ui/IconButton';
 import { CHAT_TEXT, formatChatTime } from './chatText';
 
 type Props = {
@@ -21,6 +22,7 @@ export default function ConversationList({ role, userId, lang, showTitle = true,
     const [loading, setLoading] = useState(true);
     const [open, setOpen] = useState<Conversation | null>(null);
     const [handled, setHandled] = useState<number | null>(null);
+    const [failed, setFailed] = useState(false);
     // The list only holds this user's conversations, so a foreign id opens nothing.
     if (requested && requested.nonce !== handled) {
         const match = items.find(c => c.id === requested.id);
@@ -29,8 +31,8 @@ export default function ConversationList({ role, userId, lang, showTitle = true,
 
     const refresh = useCallback(() => {
         listConversations(role, userId)
-            .then(setItems)
-            .catch(() => {})
+            .then(list => { setItems(list); setFailed(false); })
+            .catch(e => { console.warn('Chats not loaded:', e); setFailed(true); })
             .finally(() => setLoading(false));
     }, [role, userId]);
 
@@ -44,6 +46,8 @@ export default function ConversationList({ role, userId, lang, showTitle = true,
             {showTitle && <Text style={styles.title}>{t.messages}</Text>}
             {loading ? (
                 <ActivityIndicator color={Colors.gold} style={{ marginVertical: 16 }} />
+            ) : failed && items.length === 0 ? (
+                <IconButton icon="refresh-cw" onPress={refresh} style={{ alignSelf: 'center', marginVertical: 16 }} />
             ) : items.length === 0 ? (
                 <View style={styles.empty}>
                     <Feather name="message-circle" size={22} color={Colors.textMuted} />

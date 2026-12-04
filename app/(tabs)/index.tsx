@@ -899,9 +899,11 @@ export default function LuxuryApp() {
     }, [activeTab]);
 
     const [submitting, setSubmitting] = useState(false);
+    const sendingOrder = React.useRef(false);
 
 const sendToTelegram = async (promo: PromoState | null, items: ServiceItem[]): Promise<boolean> => {
-        if (submitting) return false;
+        if (sendingOrder.current) return false;
+        sendingOrder.current = true;
         setSubmitting(true);
         let telegramOk = false;
         const currentUserId = auth.userId;
@@ -958,6 +960,7 @@ const sendToTelegram = async (promo: PromoState | null, items: ServiceItem[]): P
         } catch (orderErr) {
             console.error('Order record insert error:', orderErr);
         } finally {
+            sendingOrder.current = false;
             setSubmitting(false);
         }
 
