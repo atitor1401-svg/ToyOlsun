@@ -7,7 +7,7 @@ import type { Session } from '@supabase/supabase-js';
 import { supabase } from '../supabase';
 import { subscribeToPushTokenChanges, syncPushToken, unregisterPushTokenForUser } from '../notifications';
 import { signOutGoogle } from '../socialAuth';
-import { authReducer, initialAuthState, isRole, type AuthState, type AuthUser, type Profile, type Role } from './authState';
+import { authReducer, initialAuthState, isRole, profileStep, type AuthState, type AuthUser, type Profile, type Role } from './authState';
 
 // What the person chose on the sign-in screen. Kept on the phone until the
 // profile is confirmed, so that if writing the profile failed (e.g. network
@@ -86,7 +86,7 @@ const intentFor = (intent: Intent | null, user: AuthUser): Intent | null => {
 
 type ProfileAnswer =
     | { profile: Profile; created: boolean; expected: Role | null }
-    | { profile: null; error: any };
+    | { profile: null; error: any; endSession?: boolean };
 
 const selectProfile = (userId: string) =>
     supabase.from('profiles').select('id, role, full_name, phone').eq('id', userId).maybeSingle();
@@ -97,9 +97,19 @@ async function fetchProfile(user: AuthUser): Promise<ProfileAnswer> {
         let { data, error } = await selectProfile(user.id);
         if (error) return { profile: null, error };
         let created = false;
-        if (!data) {
+        let step = profileStep({ hasRow: !!data, hasChoice: !!intent, confirmedByServer: false });
+        if (step === 'verify') {
+            // An empty answer alone is not proof: ask the server who this is,
+            // then read again with that confirmed session.
+            const check = await supabase.auth.getUser();
+            if (check.error || check.data.user?.id !== user.id) return { profile: null, error: check.error ?? new Error('session_unverified') };
+            ({ data, error } = await selectProfile(user.id));
+            if (error) return { profile: null, error };
+            step = profileStep({ hasRow: !!data, hasChoice: false, confirmedByServer: true });
+            if (step === 'signOut') return { profile: null, error: new Error('profile_missing'), endSession: true };
+        }
+        if (step === 'create' && intent) {
             // No profile: create it only with a role the person actually chose.
-            if (!intent) return { profile: null, error: new Error('profile_missing') };
             // Insert only if absent; never overwrite an existing role (P0-1).
             const insert = await supabase.from('profiles').upsert({
                 id: user.id,
@@ -112,6 +122,7 @@ async function fetchProfile(user: AuthUser): Promise<ProfileAnswer> {
             if (error || !data) return { profile: null, error: error ?? new Error('profile_missing') };
             created = true;
         }
+        if (!data) return { profile: null, error: new Error('profile_missing') };
         if (!isRole(data.role)) return { profile: null, error: new Error('profile_role_invalid') };
         return { profile: data as Profile, created, expected: intent?.role ?? null };
     } catch (error) {
@@ -178,6 +189,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         loadProfile(current).then(async answer => {
             if (!alive) return;
             if (!answer.profile) {
+                if (answer.endSession) {
+                    console.warn('Signed in without a profile: signing out so the role can be chosen again');
+                    const { error } = await supabase.auth.signOut({ scope: 'local' });
+                    if (!error) return;
+                    console.warn('Sign-out:', error.message);
+                }
                 console.warn('Profile not loaded:', answer.error?.message ?? answer.error);
                 dispatch({ type: 'PROFILE_FAILED', userId });
                 return;

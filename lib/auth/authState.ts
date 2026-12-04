@@ -54,6 +54,19 @@ export const initialAuthState: AuthState = {
 
 const guest: AuthState = { ...initialAuthState, status: 'guest' };
 
+/** What to do after reading the profile of a signed-in person. A role is never
+ *  guessed: without a row it is created only from the choice made on the sign-in
+ *  screen. A session that has neither (accounts left without a profile by older
+ *  builds) is ended, so the person chooses by signing in again. That happens only
+ *  when the server has confirmed both the person and the missing row. */
+export type MissingProfileStep = 'use' | 'create' | 'verify' | 'signOut';
+
+export function profileStep(input: { hasRow: boolean; hasChoice: boolean; confirmedByServer: boolean }): MissingProfileStep {
+    if (input.hasRow) return 'use';
+    if (input.hasChoice) return 'create';
+    return input.confirmedByServer ? 'signOut' : 'verify';
+}
+
 export function isRole(value: unknown): value is Role {
     return value === 'customer' || value === 'partner';
 }

@@ -2,7 +2,7 @@
 // (Node 22.18+ / 24 reads the TypeScript file directly; no extra packages.)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { authReducer, initialAuthState } from '../lib/auth/authState.ts';
+import { authReducer, initialAuthState, profileStep } from '../lib/auth/authState.ts';
 
 const A = { id: 'a', email: 'a@x.az', provider: 'email' };
 const B = { id: 'b', email: 'b@x.az', provider: 'google' };
@@ -80,6 +80,15 @@ test('sign-in whose profile could not be loaded ends in error', () => {
     const s = run({ type: 'NO_SESSION' }, { type: 'SIGN_IN_STARTED' }, { type: 'SIGN_IN_FINISHED', user: A, profile: null });
     assert.equal(s.status, 'error');
     assert.equal(s.userId, 'a');
+});
+
+test('a missing profile is created only from a choice, never guessed', () => {
+    const step = (hasRow, hasChoice, confirmedByServer) => profileStep({ hasRow, hasChoice, confirmedByServer });
+    assert.equal(step(true, false, false), 'use');
+    assert.equal(step(false, true, false), 'create');
+    assert.equal(step(false, false, false), 'verify'); // an empty answer is not proof
+    assert.equal(step(false, false, true), 'signOut');
+    assert.equal(step(true, false, true), 'use');
 });
 
 test('sign-out leads to guest', () => {
