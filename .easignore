@@ -1,0 +1,72 @@
+# Learn more https://docs.github.com/en/get-started/getting-started-with-git/ignoring-files
+
+# dependencies
+node_modules/
+
+# Expo
+.expo/
+dist/
+web-build/
+expo-env.d.ts
+
+# Native
+.kotlin/
+*.orig.*
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+
+# Metro
+.metro-health-check*
+
+# debug
+npm-debug.*
+yarn-debug.*
+yarn-error.*
+
+# macOS
+.DS_Store
+*.pem
+
+# local env files
+.env
+.env*.local
+
+# typescript
+*.tsbuildinfo
+
+app-example
+
+# generated native folders
+/ios
+/android
+
+.env.local
+google-service-account.json
+
+# add_partner.py admin tool
+_compressed/
+/photos/
+__pycache__/
+*.pyc
+
+# Firebase Android config (uploaded to EAS as the GOOGLE_SERVICES_JSON file variable)
+google-services.json
+
+# Old copies of functions that still contain keys
+*.bak
+
+# EAS uploads untracked files too: keep notes, backups and archives off the build server
+*.zip
+*.diff
+*.sql.bak
+/p0_1_schema_baseline.sql
+/DB_findings_for_Claude_Code.md
+/TZ_ToyOlsun_release.md
+/P0-6_ownerless_services.txt
+/dns-backup-*.txt
+/backfill-thumbs.removed-function.ts.txt
+*.backup
+*.backup2
