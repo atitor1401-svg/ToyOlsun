@@ -1,14 +1,16 @@
 // video — secure Cloudflare R2 video pipeline for Toy Olsun.
 // The mobile app NEVER holds R2 credentials. It calls this function (with the
 // user's Supabase JWT) to get short-lived presigned URLs:
-//   action: "create"   -> presigned PUT url (upload straight to R2) + db row
-//   action: "confirm"  -> verify the object landed in R2, mark video "ready"
+//   action: "create"   -> presigned PUT urls for the video and its cover + db row
+//   action: "confirm"  -> verify video and cover really landed, mark "ready"
+//   action: "thumbnail_upload" / "set_thumbnail" -> add or replace a cover (owner)
 //   action: "playback" -> public cdn.toyolsun.world url of a ready video
 //   action: "delete"   -> remove the object from R2 and the db row (owner only)
 // Reading is public through cdn.toyolsun.world; writing needs a presigned URL.
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { AwsClient } from "npm:aws4fetch@1.0.20";
+import { isAcceptableCover, isLegacyCoverUrl, thumbKeyFor } from "../_shared/videoRules.ts";
 
 // Cloudflare R2 credentials: Supabase function secrets, never in the code.
 const R2_ACCOUNT_ID = Deno.env.get("R2_ACCOUNT_ID") ?? "";
@@ -67,6 +69,27 @@ async function purgeCdnCache(key: string) {
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
     body: JSON.stringify({ files: [`${CDN_BASE}/${key}`] }),
   });
+}
+
+// Reads the first bytes of an uploaded cover and checks that it is a real JPEG.
+async function coverIsValid(res: Response): Promise<boolean> {
+  return isAcceptableCover({
+    status: res.status,
+    contentType: res.headers.get("content-type"),
+    contentRange: res.headers.get("content-range"),
+    contentLength: res.headers.get("content-length"),
+    bytes: new Uint8Array(await res.arrayBuffer()).slice(0, 3),
+  });
+}
+const firstBytes = { headers: { Range: "bytes=0-2" } };
+
+/** The cover the server itself can confirm, or null. */
+async function verifiedCover(objectKey: string) {
+  const key = thumbKeyFor(objectKey);
+  if (!key) return null;
+  if (!(await coverIsValid(await aws.fetch(r2Url(key), firstBytes)))) return null;
+  // The version in the address makes a replaced cover appear at once.
+  return { thumbnail_key: key, thumbnail_url: `${CDN_BASE}/${key}?v=${Date.now()}` };
 }
 
 serve(async (req) => {
@@ -132,14 +155,15 @@ serve(async (req) => {
     }).select("id").single();
     if (error) return json({ error: "db", detail: error.message }, 500);
 
-    return json({ video_id: row.id, upload_url, object_key: key });
+    const thumb_upload_url = await presign(thumbKeyFor(key)!, "PUT", 600);
+    return json({ video_id: row.id, upload_url, object_key: key, thumb_upload_url });
   }
 
   // ---- confirm: object is really in R2 -> ready ----
   if (action === "confirm") {
     const videoId = body.video_id;
     if (!videoId) return json({ error: "video_id required" }, 400);
-    const { data: v } = await admin.from("service_video").select("id,owner_id,object_key").eq("id", videoId).maybeSingle();
+    const { data: v } = await admin.from("service_video").select("id,owner_id,object_key,service_id").eq("id", videoId).maybeSingle();
     if (!v || v.owner_id !== user.id) return json({ error: "forbidden" }, 403);
 
     const head = await aws.fetch(r2Url(v.object_key), { method: "HEAD" });
@@ -147,13 +171,41 @@ serve(async (req) => {
       await admin.from("service_video").update({ status: "failed" }).eq("id", videoId);
       return json({ error: "not_uploaded" }, 400);
     }
-    await admin.from("service_video").update({
+    // The declared size came from the app; check what was really uploaded.
+    if (Number(head.headers.get("content-length") || 0) > MAX_SIZE) {
+      await aws.fetch(r2Url(v.object_key), { method: "DELETE" });
+      await admin.from("service_video").update({ status: "failed" }).eq("id", videoId);
+      return json({ error: "size", max: MAX_SIZE }, 400);
+    }
+    let cover: { thumbnail_key: string | null; thumbnail_url: string } | null = await verifiedCover(v.object_key);
+    if (!cover && isLegacyCoverUrl(body.thumbnail_url, SUPABASE_URL, v.service_id)
+        && await coverIsValid(await fetch(body.thumbnail_url, firstBytes))) {
+      cover = { thumbnail_key: null, thumbnail_url: body.thumbnail_url };
+    }
+    if (!cover) console.warn("video ready without a cover:", videoId);
+    const { error: updateError } = await admin.from("service_video").update({
       status: "ready",
       duration: body.duration ?? null, width: body.width ?? null, height: body.height ?? null,
-      thumbnail_url: body.thumbnail_url ?? null,
+      thumbnail_key: cover?.thumbnail_key ?? null,
+      thumbnail_url: cover?.thumbnail_url ?? null,
       updated_at: new Date().toISOString(),
     }).eq("id", videoId);
-    return json({ ok: true });
+    if (updateError) return json({ error: "db", detail: updateError.message }, 500);
+    return json({ ok: true, thumbnail_url: cover?.thumbnail_url ?? null });
+  }
+
+  // ---- add or replace the cover of an existing video (owner only) ----
+  if (action === "thumbnail_upload" || action === "set_thumbnail") {
+    const { data: v } = await admin.from("service_video").select("id,owner_id,object_key").eq("id", body.video_id).maybeSingle();
+    if (!v || v.owner_id !== user.id) return json({ error: "forbidden" }, 403);
+    const key = thumbKeyFor(v.object_key);
+    if (!key) return json({ error: "unsupported_video" }, 400);
+    if (action === "thumbnail_upload") return json({ upload_url: await presign(key, "PUT", 600) });
+    const cover = await verifiedCover(v.object_key);
+    if (!cover) return json({ error: "invalid_cover" }, 400);
+    const { error } = await admin.from("service_video").update({ ...cover, updated_at: new Date().toISOString() }).eq("id", v.id);
+    if (error) return json({ error: "db", detail: error.message }, 500);
+    return json({ thumbnail_url: cover.thumbnail_url });
   }
 
   // ---- delete: remove from R2 + db (owner only) ----
@@ -162,7 +214,11 @@ serve(async (req) => {
     const { data: v } = await admin.from("service_video").select("id,owner_id,object_key,thumbnail_key").eq("id", videoId).maybeSingle();
     if (!v || v.owner_id !== user.id) return json({ error: "forbidden" }, 403);
     await aws.fetch(r2Url(v.object_key), { method: "DELETE" }).catch(() => {});
-    if (v.thumbnail_key) await aws.fetch(r2Url(v.thumbnail_key), { method: "DELETE" }).catch(() => {});
+    const coverKey = v.thumbnail_key ?? thumbKeyFor(v.object_key); // also a cover never confirmed
+    if (coverKey) {
+      await aws.fetch(r2Url(coverKey), { method: "DELETE" }).catch((e) => console.warn("cover delete:", String(e)));
+      await purgeCdnCache(coverKey).catch((e) => console.warn("cover purge:", String(e)));
+    }
     await purgeCdnCache(v.object_key).catch(() => {}); // drop it from the CDN edge cache too
     await admin.from("service_video").delete().eq("id", videoId);
     return json({ ok: true });

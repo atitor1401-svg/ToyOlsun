@@ -16,7 +16,7 @@ import { useAuth } from '@/lib/auth/AuthProvider';
 import { SERVICE_COLUMNS } from '@/lib/serviceColumns';
 import { syncPushToken, sendLocalTestNotification, getNotificationPermissionStatus } from '../../lib/notifications';
 import type { PortalTarget } from '@/lib/pushRoute';
-import { uploadServiceVideo, deleteServiceVideo, getServiceVideos, localVideoThumb, MAX_VIDEO_SIZE } from '../../lib/videoUpload';
+import { uploadServiceVideo, deleteServiceVideo, getServiceVideos, localVideoThumb, ensureCover, MAX_VIDEO_SIZE } from '../../lib/videoUpload';
 import { getPartnerRequestItems, answerRequest, subscribeToRequests, type PartnerRequestItem } from '../../lib/marketplace';
 import { partnerActions, type PartnerAction } from '@/lib/requestModel';
 import { catLabel, catEmoji } from '@/components/PackageBuilder';
@@ -719,7 +719,19 @@ function ServiceForm({
     const videoCount = videoUris.length + existingVideos.length;
     useEffect(() => {
         const sid = initial?.id;
-        if (sid != null) getServiceVideos(Number(sid)).then(setExistingVideos).catch(() => {});
+        if (sid == null) return;
+        let alive = true;
+        getServiceVideos(Number(sid)).then(async (videos) => {
+            if (!alive) return;
+            setExistingVideos(videos);
+            // Videos uploaded without a cover get one now, one at a time.
+            for (const v of videos.filter(x => x.status === 'ready' && !x.thumbnail_url)) {
+                const url = await ensureCover(v.id);
+                if (!alive) return;
+                if (url) setExistingVideos(prev => prev.map(x => (x.id === v.id ? { ...x, thumbnail_url: url } : x)));
+            }
+        }).catch((e) => console.warn('Videos not loaded:', e));
+        return () => { alive = false; };
     }, [initial?.id]);
     const legacyTagToId = (tagText: string): string | null => {
         for (const catTags of Object.values(CATEGORY_TAGS)) {

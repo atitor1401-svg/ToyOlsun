@@ -1,6 +1,7 @@
 // Secure video upload/playback helper. The app never holds Cloudflare R2
 // credentials — it asks the `video` Edge Function for short-lived presigned
 // URLs and uploads the file straight to R2.
+import * as Sentry from '@sentry/react-native';
 import * as FileSystem from 'expo-file-system/legacy';
 import { decode } from 'base64-arraybuffer';
 import { supabase } from './supabase';
@@ -15,13 +16,30 @@ try { VT = require('expo-video-thumbnails'); } catch (_e) { VT = null; }
 let Compressor: any = null;
 try { Compressor = require('react-native-compressor'); } catch (_e) { Compressor = null; }
 
-async function makeThumbnail(serviceId: number, videoUri: string): Promise<string | undefined> {
-  if (!VT?.getThumbnailAsync) return undefined;
-  const { uri } = await VT.getThumbnailAsync(videoUri, { time: 1000, quality: 0.5 });
-  const base64 = await FileSystem.readAsStringAsync(uri, { encoding: 'base64' });
+// Video and cover files never change under the same address.
+const CACHE_FOREVER = 'public, max-age=31536000, immutable';
+
+function reportCover(reason: unknown) {
+  console.warn('Video cover failed:', reason);
+  Sentry.captureMessage(`video cover failed: ${String((reason as any)?.message ?? reason)}`, 'warning');
+}
+
+/** Uploads the cover to the address the server chose. */
+async function putCover(uploadUrl: string, fileUri: string) {
+  const res = await FileSystem.uploadAsync(uploadUrl, fileUri, {
+    httpMethod: 'PUT',
+    uploadType: FileSystem.FileSystemUploadType.BINARY_CONTENT,
+    headers: { 'Content-Type': 'image/jpeg', 'Cache-Control': CACHE_FOREVER },
+  });
+  if (res.status < 200 || res.status >= 300) throw new Error(`cover_upload_${res.status}`);
+}
+
+/** Only while the deployed server does not yet offer a cover address. */
+async function uploadCoverToStorage(serviceId: number, fileUri: string): Promise<string> {
+  const base64 = await FileSystem.readAsStringAsync(fileUri, { encoding: 'base64' });
   const fileName = `partners/video-thumb/${serviceId}-${Date.now()}.jpg`;
   const { error } = await supabase.storage.from('images').upload(fileName, decode(base64), { contentType: 'image/jpeg', upsert: false });
-  if (error) return undefined;
+  if (error) throw error;
   return supabase.storage.from('images').getPublicUrl(fileName).data.publicUrl;
 }
 
@@ -67,7 +85,7 @@ export async function uploadServiceVideo(serviceId: number, fileUri: string, opt
   if (!size) throw new Error('empty_file');
   if (size > MAX_VIDEO_SIZE) throw Object.assign(new Error('too_large'), { max: MAX_VIDEO_SIZE });
 
-  const { video_id, upload_url } = await call('create', { service_id: serviceId, content_type: contentType, file_size: size });
+  const { video_id, upload_url, thumb_upload_url } = await call('create', { service_id: serviceId, content_type: contentType, file_size: size });
 
   const task = FileSystem.createUploadTask(
     upload_url,
@@ -75,7 +93,7 @@ export async function uploadServiceVideo(serviceId: number, fileUri: string, opt
     {
       httpMethod: 'PUT',
       uploadType: FileSystem.FileSystemUploadType.BINARY_CONTENT,
-      headers: { 'Content-Type': contentType },
+      headers: { 'Content-Type': contentType, 'Cache-Control': CACHE_FOREVER },
     },
     (p) => {
       if (opts.onProgress && p.totalBytesExpectedToSend > 0) {
@@ -87,10 +105,35 @@ export async function uploadServiceVideo(serviceId: number, fileUri: string, opt
   if (!res || res.status < 200 || res.status >= 300) {
     throw Object.assign(new Error('upload_failed'), { status: res?.status });
   }
+  // The cover is required, but a failure must not lose the uploaded video: the
+  // service photo is shown instead and the cover is made later (ensureCover).
   let thumbnail_url: string | undefined;
-  try { thumbnail_url = await makeThumbnail(serviceId, srcUri); } catch (_e) { /* no thumbnail — falls back to a photo */ }
+  try {
+    const cover = await localVideoThumb(srcUri);
+    if (!cover) reportCover('frame not created');
+    else if (thumb_upload_url) await putCover(thumb_upload_url, cover);
+    else thumbnail_url = await uploadCoverToStorage(serviceId, cover);
+  } catch (e) {
+    reportCover(e);
+  }
   await call('confirm', { video_id, thumbnail_url });
   return video_id as string;
+}
+
+/** Makes the missing cover of an already uploaded video; returns its address. */
+export async function ensureCover(videoId: string): Promise<string | undefined> {
+  if (!VT?.getThumbnailAsync) return undefined;
+  try {
+    const frame = await localVideoThumb(await getPlaybackUrl(videoId));
+    if (!frame) { reportCover('frame not created'); return undefined; }
+    const { upload_url } = await call('thumbnail_upload', { video_id: videoId });
+    await putCover(upload_url, frame);
+    const { thumbnail_url } = await call('set_thumbnail', { video_id: videoId });
+    return thumbnail_url;
+  } catch (e) {
+    reportCover(e);
+    return undefined;
+  }
 }
 
 export async function deleteServiceVideo(videoId: string) {
