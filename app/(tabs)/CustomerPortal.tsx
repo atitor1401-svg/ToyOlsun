@@ -439,9 +439,9 @@ const DELETE_FAILED = {
 } as const;
 
 const PK_T = {
-    az: { tab: 'Paketlərim', newBtn: '＋ Yeni paket yığ', empty: 'Hələ paket sorğun yoxdur', emptySub: 'Öz paketini yığ — uyğun partnyorlar sənə təklif göndərəcək.', waiting: 'Təklif gözlənilir…', offer: 'təklif', accepted: '✓ Qəbul edildi', accept: 'Qəbul et', max: 'maks.', del: 'Sorğunu sil', delC: 'Paket sorğusu silinsin?', cancel: 'Ləğv et', open: 'Açıq', closed: 'Bağlı' },
-    ru: { tab: 'Мои пакеты', newBtn: '＋ Собрать пакет', empty: 'Пока нет запросов', emptySub: 'Собери свой пакет — подходящие партнёры пришлют предложения.', waiting: 'Ожидание предложений…', offer: 'предл.', accepted: '✓ Принято', accept: 'Принять', max: 'макс.', del: 'Удалить запрос', delC: 'Удалить запрос?', cancel: 'Отмена', open: 'Открыт', closed: 'Закрыт' },
-    en: { tab: 'My packages', newBtn: '＋ Build a package', empty: 'No requests yet', emptySub: 'Build your package — matching partners will send offers.', waiting: 'Waiting for offers…', offer: 'offers', accepted: '✓ Accepted', accept: 'Accept', max: 'max', del: 'Delete request', delC: 'Delete this request?', cancel: 'Cancel', open: 'Open', closed: 'Closed' },
+    az: { tab: 'Paketlərim', newBtn: '＋ Yeni paket yığ', empty: 'Hələ paket sorğun yoxdur', emptySub: 'Öz paketini yığ — uyğun partnyorlar sənə təklif göndərəcək.', waiting: 'Təklif gözlənilir…', none: 'Təklif yoxdur', offer: 'təklif', accepted: '✓ Qəbul edildi', accept: 'Qəbul et', max: 'maks.', del: 'Sorğunu sil', delC: 'Paket sorğusu silinsin?', cancel: 'Ləğv et', open: 'Açıq', closed: 'Bağlı' },
+    ru: { tab: 'Мои пакеты', newBtn: '＋ Собрать пакет', empty: 'Пока нет запросов', emptySub: 'Собери свой пакет — подходящие партнёры пришлют предложения.', waiting: 'Ожидание предложений…', none: 'Нет предложений', offer: 'предл.', accepted: '✓ Принято', accept: 'Принять', max: 'макс.', del: 'Удалить запрос', delC: 'Удалить запрос?', cancel: 'Отмена', open: 'Открыт', closed: 'Закрыт' },
+    en: { tab: 'My packages', newBtn: '＋ Build a package', empty: 'No requests yet', emptySub: 'Build your package — matching partners will send offers.', waiting: 'Waiting for offers…', none: 'No offers', offer: 'offers', accepted: '✓ Accepted', accept: 'Accept', max: 'max', del: 'Delete request', delC: 'Delete this request?', cancel: 'Cancel', open: 'Open', closed: 'Closed' },
 };
 
 function CustomerDashboard({ lang, onClose, target }: { lang: Language; onClose: () => void; target?: PortalTarget | null }) {
@@ -459,7 +459,7 @@ function CustomerDashboard({ lang, onClose, target }: { lang: Language; onClose:
     const [reqLoading, setReqLoading] = useState(false);
     const loadRequests = useCallback(() => {
         setReqLoading(true);
-        getMyRequests().then(setMyRequests).catch(() => {}).finally(() => setReqLoading(false));
+        getMyRequests().then(setMyRequests).catch((e) => console.warn('Requests not loaded:', e)).finally(() => setReqLoading(false));
     }, []);
     useEffect(() => { if (tab === 'requests') loadRequests(); }, [tab, loadRequests, target?.nonce]);
     // New offers appear without restarting (silent refresh, no spinner).
@@ -468,13 +468,15 @@ function CustomerDashboard({ lang, onClose, target }: { lang: Language; onClose:
     }), []);
     const pk = PK_T[lang];
     const onAcceptOffer = (o: MyRequest['offers'][number]) => {
-        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-        acceptOffer(o).then(loadRequests).catch(() => {});
+        acceptOffer(o)
+            .then(() => Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success))
+            .catch((e) => { console.warn('Offer not accepted:', e); Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error); })
+            .finally(loadRequests);
     };
     const onDeleteRequest = (id: number) => {
         Alert.alert(pk.delC, '', [
             { text: pk.cancel, style: 'cancel' },
-            { text: pk.del, style: 'destructive', onPress: () => deleteRequest(id).then(loadRequests).catch(() => {}) },
+            { text: pk.del, style: 'destructive', onPress: () => deleteRequest(id).then(loadRequests).catch((e) => { console.warn('Request not deleted:', e); Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error); }) },
         ]);
     };
     const unreadMessages = useUnreadCount('customer', userId);
@@ -626,7 +628,7 @@ function CustomerDashboard({ lang, onClose, target }: { lang: Language; onClose:
                                                 <Text style={styles.reqItemMax}>{pk.max} {it.max_price} AZN</Text>
                                             </View>
                                             {offers.length === 0 ? (
-                                                <Text style={styles.reqWaiting}>{pk.waiting}</Text>
+                                                <Text style={styles.reqWaiting}>{it.recipients_count === 0 ? pk.none : pk.waiting}</Text>
                                             ) : (
                                                 offers.map((o) => (
                                                     <View key={o.id} style={[styles.offerRow, o.status === 'accepted' && styles.offerRowAccepted]}>
@@ -638,7 +640,7 @@ function CustomerDashboard({ lang, onClose, target }: { lang: Language; onClose:
                                                                 {!!o.service?.rating && <Text style={styles.offerRating}>★ {o.service.rating}</Text>}
                                                             </View>
                                                             {!!o.message && <Text style={styles.offerMsg} numberOfLines={2}>{o.message}</Text>}
-                                                            {o.status === 'accepted' && !!o.service?.phone && (
+                                                            {!!o.service?.phone && (
                                                                 <TouchableOpacity onPress={() => Linking.openURL(`tel:${o.service!.phone}`)} style={{ marginTop: 4 }}>
                                                                     <Text style={styles.offerCall}>📞 {o.service.phone}</Text>
                                                                 </TouchableOpacity>

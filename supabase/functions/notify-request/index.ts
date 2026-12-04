@@ -10,7 +10,9 @@ const cors = {
 // approved partners serving the requested categories and queues one push per
 // partner (push-worker delivers it). Only generic text is sent (no customer
 // data), and the caller must be a signed-in user. With request_id the request
-// must belong to the caller; builds up to 1.2.1 send only the categories.
+// must belong to the caller; builds up to 1.2.1 send only the categories, and
+// then the caller's newest request is used, so the push is not repeated when
+// the database (P0-4 cut-over) has already queued it for the same recipients.
 // The service role stays server-side (env), never in the app.
 serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
@@ -28,8 +30,15 @@ serve(async (req) => {
     const reply = (body: unknown, status = 200) =>
       new Response(JSON.stringify(body), { status, headers: { ...cors, 'Content-Type': 'application/json' } });
     const input = await req.json();
-    const requestId = Number.isInteger(input.request_id) ? input.request_id as number : null;
+    let requestId = Number.isInteger(input.request_id) ? input.request_id as number : null;
     const admin = createClient(SUPABASE_URL, SERVICE);
+    if (requestId === null) {
+      const { data: latest, error } = await admin.from('customer_request').select('id')
+        .eq('customer_id', user.id).gte('created_at', new Date(Date.now() - 120_000).toISOString())
+        .order('created_at', { ascending: false }).limit(1).maybeSingle();
+      if (error) throw error;
+      requestId = latest?.id ?? null;
+    }
 
     let categories: string[] = Array.isArray(input.categories) ? input.categories.map(String) : [];
     if (requestId !== null) {
@@ -43,7 +52,13 @@ serve(async (req) => {
 
     const { data: svcs, error: svcError } = await admin.from('service').select('owner_id').in('category', categories).eq('status', 'approved');
     if (svcError) throw svcError;
-    const ownerIds = [...new Set((svcs || []).map((s: { owner_id: string }) => s.owner_id).filter((id: string) => id && id !== user.id))];
+    let ownerIds = [...new Set((svcs || []).map((s: { owner_id: string }) => s.owner_id).filter((id: string) => id && id !== user.id))];
+    // With envelopes (P0-4) only the request's recipients are told.
+    if (requestId !== null) {
+      const { data: envelopes, error } = await admin.from('request_recipient').select('partner_id').eq('request_id', requestId);
+      if (error) console.warn('No envelopes yet:', error.message);
+      else ownerIds = [...new Set((envelopes || []).map((e: { partner_id: string }) => e.partner_id))];
+    }
 
     // Without a request id, repeats within the same minute count as one.
     const key = requestId !== null ? `request:${requestId}`

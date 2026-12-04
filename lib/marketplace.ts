@@ -1,160 +1,130 @@
-// Marketplace data layer: customer package requests (customers post the
-// services they want with a max budget each -> matching partners make offers),
-// and partner-defined packages shown on a service. All access is governed by
-// RLS; this module only shapes the queries.
+// Marketplace data layer: customer package requests are delivered as personal
+// envelopes to matching partners, who agree, name their price or decline; plus
+// partner-defined packages shown on a service. Everything that changes a
+// request or an offer goes through database functions.
+import { AppState } from 'react-native';
 import { supabase } from './supabase';
+import type { OfferStatus, PartnerAction, Response } from './requestModel';
 
 export type RequestItemInput = { category: string; max_price: number };
 export type CustomerRequest = { id: number; customer_id: string; customer_name: string | null; event_date: string | null; note: string | null; status: string; created_at: string };
-export type RequestItem = { id: number; request_id: number; category: string; max_price: number };
-export type Offer = { id: number; item_id: number; request_id: number; service_id: number; partner_id: string; price: number; message: string | null; status: string; created_at: string };
+export type RequestItem = { id: number; request_id: number; category: string; max_price: number; recipients_count?: number };
+export type Offer = { id: number; item_id: number; request_id: number; service_id: number; partner_id: string; price: number; message: string | null; status: string; created_at: string; response?: Response };
 export type ServiceBrief = { id: number; title: string; img: string | null; category: string; rating: string | null; address: string | null; phone: string | null };
 export type OfferWithService = Offer & { service?: ServiceBrief };
 export type ServicePackage = { id: number; service_id: number; title: string; price: number; description: string | null; sort_order: number };
 
 // ------------------------- Customer side -------------------------
 
-/** Create a package request with one line (category + max price) per service wanted. */
-export async function createRequest(input: { event_date?: string | null; note?: string | null; items: RequestItemInput[] }): Promise<number> {
-  const { data: { session } } = await supabase.auth.getSession();
-  const user = session?.user ?? null;
-  if (!user) throw new Error('not_authenticated');
+/** Creates the request, its lines and the envelopes in one database
+ *  transaction. Sending the same key again returns the first request. */
+export async function createRequest(input: { event_date?: string | null; note?: string | null; items: RequestItemInput[]; idempotencyKey: string }): Promise<{ requestId: number; recipients: number }> {
   if (!input.items.length) throw new Error('no_items');
-  const { data: prof } = await supabase.from('profiles').select('full_name').eq('id', user.id).maybeSingle();
-  const { data, error } = await supabase
-    .from('customer_request')
-    .insert({ customer_id: user.id, customer_name: (prof as any)?.full_name ?? null, event_date: input.event_date ?? null, note: input.note ?? null })
-    .select('id')
-    .single();
-  if (error || !data) throw error || new Error('insert_failed');
-  const reqId = data.id as number;
-  const rows = input.items.map((i) => ({ request_id: reqId, category: i.category, max_price: Math.round(i.max_price) }));
-  const { error: e2 } = await supabase.from('customer_request_item').insert(rows);
-  if (e2) throw e2;
-  // Notify matching partners by push (fire-and-forget; never blocks the request).
-  const cats = Array.from(new Set(input.items.map((i) => i.category)));
-  supabase.functions.invoke('notify-request', { body: { categories: cats, request_id: reqId } })
-    .then(({ error }) => { if (error) console.warn('Partners were not notified:', error.message); })
-    .catch((e) => console.warn('Partners were not notified:', e));
-  return reqId;
+  const { data, error } = await supabase.rpc('create_request', {
+    p_event_date: input.event_date ?? null,
+    p_note: input.note ?? null,
+    p_items: input.items.map((i) => ({ category: i.category, max_price: Math.round(i.max_price) })),
+    p_idempotency_key: input.idempotencyKey,
+  });
+  if (error) throw error;
+  return { requestId: Number((data as any).request_id), recipients: Number((data as any).recipients_count) };
 }
 
 export type MyRequest = CustomerRequest & { items: RequestItem[]; offers: OfferWithService[] };
 
-/** The signed-in customer's requests, newest first, with their items and any
- *  offers — each offer enriched with the partner's service (who responded). */
+/** The signed-in customer's requests, newest first, with their lines and the
+ *  answers of partners (only those who agreed or named a price). */
 export async function getMyRequests(): Promise<MyRequest[]> {
-  const { data: reqs } = await supabase.from('customer_request').select('*').order('created_at', { ascending: false });
+  const { data: { session } } = await supabase.auth.getSession();
+  const userId = session?.user?.id;
+  if (!userId) return [];
+  const { data: reqs, error } = await supabase.from('customer_request').select('*').eq('customer_id', userId).order('created_at', { ascending: false });
+  if (error) throw error;
   if (!reqs?.length) return [];
   const ids = (reqs as any[]).map((r) => r.id);
-  const [{ data: items }, { data: offers }] = await Promise.all([
+  const [items, offers] = await Promise.all([
     supabase.from('customer_request_item').select('*').in('request_id', ids),
-    supabase.from('request_offer').select('*').in('request_id', ids),
+    supabase.rpc('get_my_request_offers', { p_request_id: null }),
   ]);
-  const offersArr = (offers as any[]) || [];
-  const svcIds = Array.from(new Set(offersArr.map((o) => o.service_id)));
-  const svcMap = new Map<number, ServiceBrief>();
-  if (svcIds.length) {
-    const { data: svcs } = await supabase.from('service').select('id,title,img,category,rating,address,phone').in('id', svcIds);
-    ((svcs as any[]) || []).forEach((s) => svcMap.set(s.id, s));
-  }
+  if (items.error) throw items.error;
+  if (offers.error) throw offers.error;
+  const answers: OfferWithService[] = ((offers.data as any[]) || []).map((o) => ({
+    id: o.offer_id, item_id: o.item_id, request_id: o.request_id, service_id: o.service_id, partner_id: o.partner_id,
+    price: o.price, message: o.message, status: o.offer_status, response: o.response, created_at: o.created_at,
+    service: { id: o.service_id, title: o.title, img: o.img, category: o.category, rating: o.rating, address: o.address, phone: o.phone },
+  }));
   return (reqs as any[]).map((r) => ({
     ...r,
-    items: ((items as any[]) || []).filter((i) => i.request_id === r.id),
-    offers: offersArr.filter((o) => o.request_id === r.id).map((o) => ({ ...o, service: svcMap.get(o.service_id) })),
+    items: ((items.data as any[]) || []).filter((i) => i.request_id === r.id),
+    offers: answers.filter((o) => o.request_id === r.id),
   }));
 }
 
-/** Customer accepts one offer on an item; the other offers on that item are declined. */
+/** Accepts one offer on a line and declines the others, in one transaction. */
 export async function acceptOffer(offer: Offer): Promise<void> {
-  await supabase.from('request_offer').update({ status: 'accepted' }).eq('id', offer.id);
-  await supabase.from('request_offer').update({ status: 'declined' }).eq('item_id', offer.item_id).neq('id', offer.id);
+  const { error } = await supabase.rpc('accept_offer', { p_offer_id: offer.id });
+  if (error) throw error;
 }
 
 export async function closeRequest(id: number): Promise<void> {
-  await supabase.from('customer_request').update({ status: 'closed' }).eq('id', id);
+  const { error } = await supabase.from('customer_request').update({ status: 'closed' }).eq('id', id);
+  if (error) throw error;
 }
 
 export async function deleteRequest(id: number): Promise<void> {
-  await supabase.from('customer_request').delete().eq('id', id);
+  const { error } = await supabase.from('customer_request').delete().eq('id', id);
+  if (error) throw error;
 }
 
 // Live changes to requests and offers visible to the signed-in user (rows are
-// filtered by RLS). Each subscription gets its own channel name.
+// filtered by RLS). Also refreshes after coming back to the app and after the
+// connection is restored. Each subscription gets its own channel name.
 let requestChannelSeq = 0;
 export function subscribeToRequests(onChange: () => void): () => void {
+  let joined = false;
   const channel = supabase
     .channel(`requests:${++requestChannelSeq}:${Date.now()}`)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'request_recipient' }, () => onChange())
     .on('postgres_changes', { event: '*', schema: 'public', table: 'request_offer' }, () => onChange())
-    .on('postgres_changes', { event: '*', schema: 'public', table: 'customer_request_item' }, () => onChange())
-    .subscribe();
-  return () => { supabase.removeChannel(channel); };
+    .subscribe((status) => {
+      if (status !== 'SUBSCRIBED') return;
+      if (joined) onChange(); // re-joined: something may have been missed
+      joined = true;
+    });
+  const appState = AppState.addEventListener('change', (state) => { if (state === 'active') onChange(); });
+  return () => { appState.remove(); supabase.removeChannel(channel); };
 }
 
 // ------------------------- Partner side -------------------------
 
+/** One envelope addressed to this partner. `id` is the envelope id. */
 export type PartnerRequestItem = RequestItem & {
-  request: CustomerRequest;
-  myService?: { id: number; title: string };   // the partner's service in this category
-  myOffer?: Offer;                              // the partner's existing offer, if any
+  request: Pick<CustomerRequest, 'id' | 'customer_name' | 'event_date' | 'note' | 'created_at'>;
+  myService: { id: number; title: string };
+  response: Response;
+  myOffer?: { id: number; price: number; message: string | null; status: OfferStatus };
 };
 
-/** Open request lines that match one of the partner's approved service categories. */
+/** Requests sent to the signed-in partner, newest first. */
 export async function getPartnerRequestItems(): Promise<PartnerRequestItem[]> {
-  const { data: { session } } = await supabase.auth.getSession();
-  const user = session?.user ?? null;
-  if (!user) return [];
-  const { data: svcs } = await supabase.from('service').select('id,category,title').eq('owner_id', user.id).eq('status', 'approved');
-  if (!svcs?.length) return [];
-  const byCat = new Map<string, { id: number; title: string }>();
-  (svcs as any[]).forEach((s) => { if (!byCat.has(s.category)) byCat.set(s.category, { id: s.id, title: s.title }); });
-  const cats = Array.from(byCat.keys());
-  const { data: items } = await supabase.from('customer_request_item').select('*').in('category', cats);
-  if (!items?.length) return [];
-  const reqIds = Array.from(new Set((items as any[]).map((i) => i.request_id)));
-  const [{ data: reqs }, { data: myOffers }] = await Promise.all([
-    supabase.from('customer_request').select('*').in('id', reqIds).eq('status', 'open'),
-    supabase.from('request_offer').select('*').eq('partner_id', user.id),
-  ]);
-  const reqMap = new Map<number, CustomerRequest>(((reqs as any[]) || []).map((r) => [r.id, r]));
-  const out: PartnerRequestItem[] = [];
-  (items as any[]).forEach((i) => {
-    const request = reqMap.get(i.request_id);
-    if (!request) return; // request not open / not visible
-    out.push({
-      ...i,
-      request,
-      myService: byCat.get(i.category),
-      myOffer: ((myOffers as any[]) || []).find((o) => o.item_id === i.id),
-    });
+  const { data, error } = await supabase.rpc('get_partner_requests');
+  if (error) throw error;
+  return ((data as any[]) || []).map((r) => ({
+    id: r.recipient_id, request_id: r.request_id, category: r.category, max_price: r.client_price,
+    request: { id: r.request_id, customer_name: r.customer_name, event_date: r.event_date, note: r.note, created_at: r.created_at },
+    myService: { id: r.service_id, title: r.service_title },
+    response: r.response,
+    myOffer: r.offer_id ? { id: r.offer_id, price: r.offer_price, message: r.offer_message, status: r.offer_status } : undefined,
+  }));
+}
+
+/** Agree to the customer's price, name an own price, decline or withdraw. */
+export async function answerRequest(recipientId: number, action: PartnerAction, price?: number, message?: string): Promise<void> {
+  const { error } = await supabase.rpc('respond_to_recipient', {
+    p_recipient_id: recipientId, p_action: action,
+    p_price: price === undefined ? null : Math.round(price), p_message: message ?? null,
   });
-  // newest requests first
-  out.sort((a, b) => (a.request.created_at < b.request.created_at ? 1 : -1));
-  return out;
-}
-
-/** Partner makes (or updates) an offer on a request line using one of their services. */
-export async function makeOffer(input: { item_id: number; request_id: number; service_id: number; price: number; message?: string }): Promise<void> {
-  const { data: { session } } = await supabase.auth.getSession();
-  const user = session?.user ?? null;
-  if (!user) throw new Error('not_authenticated');
-  const existing = await supabase.from('request_offer').select('id').eq('item_id', input.item_id).eq('partner_id', user.id).maybeSingle();
-  if (existing.data?.id) {
-    const { error } = await supabase.from('request_offer')
-      .update({ price: Math.round(input.price), message: input.message ?? null, service_id: input.service_id, status: 'offered' })
-      .eq('id', existing.data.id);
-    if (error) throw error;
-  } else {
-    const { error } = await supabase.from('request_offer').insert({
-      item_id: input.item_id, request_id: input.request_id, service_id: input.service_id,
-      partner_id: user.id, price: Math.round(input.price), message: input.message ?? null,
-    });
-    if (error) throw error;
-  }
-}
-
-export async function withdrawOffer(id: number): Promise<void> {
-  await supabase.from('request_offer').delete().eq('id', id);
+  if (error) throw error;
 }
 
 // ------------------------- Partner packages (A) -------------------------

@@ -16,7 +16,8 @@ import { useAuth } from '@/lib/auth/AuthProvider';
 import { syncPushToken, sendLocalTestNotification, getNotificationPermissionStatus } from '../../lib/notifications';
 import type { PortalTarget } from '@/lib/pushRoute';
 import { uploadServiceVideo, deleteServiceVideo, getServiceVideos, localVideoThumb, MAX_VIDEO_SIZE } from '../../lib/videoUpload';
-import { getPartnerRequestItems, makeOffer, withdrawOffer, subscribeToRequests, type PartnerRequestItem } from '../../lib/marketplace';
+import { getPartnerRequestItems, answerRequest, subscribeToRequests, type PartnerRequestItem } from '../../lib/marketplace';
+import { partnerActions, type PartnerAction } from '@/lib/requestModel';
 import { catLabel, catEmoji } from '@/components/PackageBuilder';
 import { AdBanner } from '@/components/AdBanner';
 import { Button } from '@/components/ui/Button';
@@ -1112,9 +1113,9 @@ const DELETE_FAILED = {
 } as const;
 
 const PR_T = {
-    az: { tab: 'Sorğular', empty: 'Hələ uyğun sorğu yoxdur', emptySub: 'Müştərilər paket sorğusu göndərəndə burada görünəcək.', max: 'Müştərinin maksimumu', makeOffer: 'Təklif ver', yourOffer: 'Sənin təklifin', edit: 'Dəyiş', withdraw: 'Geri çək', offered: 'Göndərildi', accepted: '✓ Qəbul edildi', declined: 'Rədd edildi', title: 'Təklif ver', price: 'Qiymətin (AZN)', msg: 'Qeyd (istəyə bağlı)', send: 'Göndər', cancel: 'Ləğv et' },
-    ru: { tab: 'Запросы', empty: 'Пока нет подходящих запросов', emptySub: 'Когда клиенты отправят запрос пакета, он появится здесь.', max: 'Максимум клиента', makeOffer: 'Предложить', yourOffer: 'Ваше предложение', edit: 'Изменить', withdraw: 'Отозвать', offered: 'Отправлено', accepted: '✓ Принято', declined: 'Отклонено', title: 'Сделать предложение', price: 'Ваша цена (AZN)', msg: 'Заметка (необязательно)', send: 'Отправить', cancel: 'Отмена' },
-    en: { tab: 'Requests', empty: 'No matching requests yet', emptySub: 'When customers send a package request, it will appear here.', max: 'Customer max', makeOffer: 'Make offer', yourOffer: 'Your offer', edit: 'Edit', withdraw: 'Withdraw', offered: 'Sent', accepted: '✓ Accepted', declined: 'Declined', title: 'Make an offer', price: 'Your price (AZN)', msg: 'Note (optional)', send: 'Send', cancel: 'Cancel' },
+    az: { tab: 'Sorğular', empty: 'Hələ uyğun sorğu yoxdur', emptySub: 'Müştərilər paket sorğusu göndərəndə burada görünəcək.', max: 'Müştərinin maksimumu', makeOffer: 'Təklif ver', yourOffer: 'Sənin təklifin', edit: 'Dəyiş', withdraw: 'Geri çək', offered: 'Göndərildi', agree: 'Razıyam', own: 'Öz qiymətim', reject: 'Rədd et', accepted: '✓ Qəbul edildi', declined: 'Rədd edildi', title: 'Təklif ver', price: 'Qiymətin (AZN)', msg: 'Qeyd (istəyə bağlı)', send: 'Göndər', cancel: 'Ləğv et' },
+    ru: { tab: 'Запросы', empty: 'Пока нет подходящих запросов', emptySub: 'Когда клиенты отправят запрос пакета, он появится здесь.', max: 'Максимум клиента', makeOffer: 'Предложить', yourOffer: 'Ваше предложение', edit: 'Изменить', withdraw: 'Отозвать', offered: 'Отправлено', agree: 'Согласен', own: 'Своя цена', reject: 'Отклонить', accepted: '✓ Принято', declined: 'Отклонено', title: 'Сделать предложение', price: 'Ваша цена (AZN)', msg: 'Заметка (необязательно)', send: 'Отправить', cancel: 'Отмена' },
+    en: { tab: 'Requests', empty: 'No matching requests yet', emptySub: 'When customers send a package request, it will appear here.', max: 'Customer max', makeOffer: 'Make offer', yourOffer: 'Your offer', edit: 'Edit', withdraw: 'Withdraw', offered: 'Sent', agree: 'Agree', own: 'My price', reject: 'Decline', accepted: '✓ Accepted', declined: 'Declined', title: 'Make an offer', price: 'Your price (AZN)', msg: 'Note (optional)', send: 'Send', cancel: 'Cancel' },
 };
 
 function Dashboard({ lang, onClose, target }: { lang: Language; onClose: () => void; target?: PortalTarget | null }) {
@@ -1137,7 +1138,7 @@ function Dashboard({ lang, onClose, target }: { lang: Language; onClose: () => v
     const [offerSaving, setOfferSaving] = useState(false);
     const loadReqItems = useCallback(() => {
         setReqLoading(true);
-        getPartnerRequestItems().then(setReqItems).catch(() => {}).finally(() => setReqLoading(false));
+        getPartnerRequestItems().then(setReqItems).catch((e) => console.warn('Requests not loaded:', e)).finally(() => setReqLoading(false));
     }, []);
     useEffect(() => { loadReqItems(); }, [loadReqItems, target?.nonce]);
     // The red badge on "Sorğular" updates without restarting (silent refresh).
@@ -1145,19 +1146,35 @@ function Dashboard({ lang, onClose, target }: { lang: Language; onClose: () => v
         getPartnerRequestItems().then(setReqItems).catch((e) => console.warn('Requests not refreshed:', e));
     }), []);
     const pr = PR_T[lang];
-    const newReqCount = reqItems.filter((it) => !it.myOffer).length;
-    const submitOffer = async () => {
-        if (!offerTarget?.myService) return;
-        const price = parseInt(offerPrice, 10) || 0;
-        if (price <= 0 || price > offerTarget.max_price) { Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning); return; }
-        setOfferSaving(true);
+    const newReqCount = reqItems.filter((it) => it.response === 'pending').length;
+    const answering = React.useRef(false); // one answer at a time
+    const answer = async (it: PartnerRequestItem, action: PartnerAction, price?: number, message?: string) => {
+        if (answering.current) return false;
+        answering.current = true;
         try {
-            await makeOffer({ item_id: offerTarget.id, request_id: offerTarget.request_id, service_id: offerTarget.myService.id, price, message: offerMsg.trim() || undefined });
+            await answerRequest(it.id, action, price, message);
             Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-            setOfferTarget(null); setOfferPrice(''); setOfferMsg('');
+            return true;
+        } catch (e) {
+            console.warn('Answer not sent:', e);
+            Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+            return false;
+        } finally {
+            answering.current = false;
             loadReqItems();
-        } catch (_e) { Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error); } finally { setOfferSaving(false); }
+        }
     };
+    const submitOffer = async () => {
+        if (!offerTarget) return;
+        const price = parseInt(offerPrice, 10) || 0;
+        if (price <= 0) { Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning); return; }
+        setOfferSaving(true);
+        if (await answer(offerTarget, 'counter', price, offerMsg.trim() || undefined)) {
+            setOfferTarget(null); setOfferPrice(''); setOfferMsg('');
+        }
+        setOfferSaving(false);
+    };
+    const openPrice = (it: PartnerRequestItem) => { setOfferTarget(it); setOfferPrice(it.myOffer ? String(it.myOffer.price) : ''); setOfferMsg(it.myOffer?.message || ''); };
     const [deletePassword, setDeletePassword] = useState('');
     const unreadMessages = useUnreadCount('partner', userId);
     const [services, setServices] = useState<PartnerService[]>([]);
@@ -1456,21 +1473,25 @@ function Dashboard({ lang, onClose, target }: { lang: Language; onClose: () => v
                                 </View>
                                 {!!it.request.note && <Text style={styles.orderDetail}>“{it.request.note}”</Text>}
                                 <Text style={styles.orderPrice}>{pr.max}: {it.max_price} AZN</Text>
-                                {it.myOffer ? (
-                                    <View style={{ marginTop: 10 }}>
-                                        <View style={[styles.statusBadge, { alignSelf: 'flex-start' }, it.myOffer.status === 'accepted' ? styles.statusBadgeApproved : it.myOffer.status === 'declined' ? styles.statusBadgeRejected : styles.statusBadgeNew]}>
-                                            <Text style={styles.statusBadgeText}>{it.myOffer.status === 'accepted' ? pr.accepted : it.myOffer.status === 'declined' ? pr.declined : pr.offered} · {it.myOffer.price} AZN</Text>
-                                        </View>
-                                        {it.myOffer.status !== 'accepted' && (
-                                            <View style={{ flexDirection: 'row', gap: 10, marginTop: 8 }}>
-                                                <Button label={pr.edit} variant="secondary" size="sm" onPress={() => { setOfferTarget(it); setOfferPrice(String(it.myOffer!.price)); setOfferMsg(it.myOffer!.message || ''); }} />
-                                                <Button label={pr.withdraw} variant="danger" size="sm" onPress={() => withdrawOffer(it.myOffer!.id).then(loadReqItems).catch(() => {})} />
-                                            </View>
-                                        )}
+                                {it.myOffer && (
+                                    <View style={[styles.statusBadge, { alignSelf: 'flex-start', marginTop: 10 }, it.myOffer.status === 'accepted' ? styles.statusBadgeApproved : it.myOffer.status === 'declined' ? styles.statusBadgeRejected : styles.statusBadgeNew]}>
+                                        <Text style={styles.statusBadgeText}>{it.myOffer.status === 'accepted' ? pr.accepted : it.myOffer.status === 'declined' ? pr.declined : pr.offered} · {it.myOffer.price} AZN</Text>
                                     </View>
-                                ) : (
-                                    <Button label={pr.makeOffer} variant="gold" size="sm" fullWidth onPress={() => { setOfferTarget(it); setOfferPrice(''); setOfferMsg(''); }} style={{ marginTop: 10 }} />
                                 )}
+                                {it.response === 'pending' && (
+                                    <Button label={pr.agree} variant="gold" size="sm" fullWidth onPress={() => answer(it, 'accept')} style={{ marginTop: 10 }} />
+                                )}
+                                <View style={{ flexDirection: 'row', gap: 10, marginTop: 8 }}>
+                                    {partnerActions(it.response, it.myOffer?.status ?? null).includes('counter') && (
+                                        <Button label={it.myOffer ? pr.edit : pr.own} variant="secondary" size="sm" onPress={() => openPrice(it)} />
+                                    )}
+                                    {it.response === 'pending' && (
+                                        <Button label={pr.reject} variant="danger" size="sm" onPress={() => answer(it, 'reject')} />
+                                    )}
+                                    {partnerActions(it.response, it.myOffer?.status ?? null).includes('withdraw') && (
+                                        <Button label={pr.withdraw} variant="danger" size="sm" onPress={() => answer(it, 'withdraw')} />
+                                    )}
+                                </View>
                             </View>
                         ))
                     )}

@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useRef } from 'react';
 import { View, Text, StyleSheet, Modal, ScrollView, TextInput, TouchableOpacity, Pressable, Alert, Platform } from 'react-native';
 import { Calendar } from 'react-native-calendars';
 import * as Haptics from 'expo-haptics';
@@ -8,6 +8,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Colors } from '@/constants/brand';
 import { Button } from '@/components/ui/Button';
 import { createRequest } from '@/lib/marketplace';
+import { keyFor, type SendKey } from '@/lib/requestModel';
 
 type Lang = 'az' | 'ru' | 'en';
 
@@ -29,9 +30,9 @@ export const catLabel = (id: string, lang: Lang) => { const c = CATS.find((x) =>
 export const catEmoji = (id: string) => CATS.find((x) => x.id === id)?.emoji || '•';
 
 const T = {
-  az: { title: 'Öz paketini yığ', intro: 'İstədiyin xidmətləri seç, hər birinə maksimum büdcəni yaz — uyğun partnyorlar sənə təklif göndərəcək.', pick: 'Xidmətləri seç', max: 'Maks. büdcə (AZN)', date: 'Tədbir tarixi', pickDate: 'Tarix seç', note: 'Qeyd (istəyə bağlı)', notePh: 'Məs: 200 nəfər, axşam tədbiri...', total: 'Ümumi maksimum', send: 'Partnyorlara göndər', empty: 'Ən azı bir xidmət seç və büdcə yaz', done: 'Sorğun göndərildi!', doneSub: 'Uyğun partnyorlar təkliflərini göndərəcək. Statusu "Paketlərim"də izlə.', err: 'Xəta', errSub: 'Sorğu göndərilmədi, yenidən cəhd et.' },
-  ru: { title: 'Собери свой пакет', intro: 'Выбери нужные услуги и укажи максимальный бюджет — подходящие партнёры пришлют предложения.', pick: 'Выбери услуги', max: 'Макс. бюджет (AZN)', date: 'Дата мероприятия', pickDate: 'Выбрать дату', note: 'Заметка (необязательно)', notePh: 'Напр.: 200 гостей, вечер...', total: 'Общий максимум', send: 'Отправить партнёрам', empty: 'Выбери хотя бы одну услугу и бюджет', done: 'Запрос отправлен!', doneSub: 'Подходящие партнёры пришлют предложения. Следи в «Мои пакеты».', err: 'Ошибка', errSub: 'Запрос не отправлен, попробуйте снова.' },
-  en: { title: 'Build your package', intro: 'Pick the services you want and set a max budget for each — matching partners will send you offers.', pick: 'Pick services', max: 'Max budget (AZN)', date: 'Event date', pickDate: 'Pick date', note: 'Note (optional)', notePh: 'E.g. 200 guests, evening...', total: 'Total maximum', send: 'Send to partners', empty: 'Pick at least one service and a budget', done: 'Request sent!', doneSub: 'Matching partners will send offers. Track it in “My packages”.', err: 'Error', errSub: 'Request not sent, please try again.' },
+  az: { title: 'Öz paketini yığ', intro: 'İstədiyin xidmətləri seç, hər birinə maksimum büdcəni yaz — uyğun partnyorlar sənə təklif göndərəcək.', pick: 'Xidmətləri seç', max: 'Maks. büdcə (AZN)', date: 'Tədbir tarixi', pickDate: 'Tarix seç', note: 'Qeyd (istəyə bağlı)', notePh: 'Məs: 200 nəfər, axşam tədbiri...', total: 'Ümumi maksimum', send: 'Partnyorlara göndər', empty: 'Ən azı bir xidmət seç və büdcə yaz', done: 'Sorğun göndərildi!', doneSub: 'Uyğun partnyorlar təkliflərini göndərəcək. Statusu "Paketlərim"də izlə.', none: 'Təklif yoxdur', err: 'Xəta', errSub: 'Sorğu göndərilmədi, yenidən cəhd et.' },
+  ru: { title: 'Собери свой пакет', intro: 'Выбери нужные услуги и укажи максимальный бюджет — подходящие партнёры пришлют предложения.', pick: 'Выбери услуги', max: 'Макс. бюджет (AZN)', date: 'Дата мероприятия', pickDate: 'Выбрать дату', note: 'Заметка (необязательно)', notePh: 'Напр.: 200 гостей, вечер...', total: 'Общий максимум', send: 'Отправить партнёрам', empty: 'Выбери хотя бы одну услугу и бюджет', done: 'Запрос отправлен!', doneSub: 'Подходящие партнёры пришлют предложения. Следи в «Мои пакеты».', none: 'Нет предложений', err: 'Ошибка', errSub: 'Запрос не отправлен, попробуйте снова.' },
+  en: { title: 'Build your package', intro: 'Pick the services you want and set a max budget for each — matching partners will send you offers.', pick: 'Pick services', max: 'Max budget (AZN)', date: 'Event date', pickDate: 'Pick date', note: 'Note (optional)', notePh: 'E.g. 200 guests, evening...', total: 'Total maximum', send: 'Send to partners', empty: 'Pick at least one service and a budget', done: 'Request sent!', doneSub: 'Matching partners will send offers. Track it in “My packages”.', none: 'No offers', err: 'Error', errSub: 'Request not sent, please try again.' },
 };
 
 export default function PackageBuilder({ visible, onClose, lang, onCreated }: { visible: boolean; onClose: () => void; lang: Lang; onCreated?: () => void }) {
@@ -42,6 +43,7 @@ export default function PackageBuilder({ visible, onClose, lang, onCreated }: { 
   const [showCal, setShowCal] = useState(false);
   const [note, setNote] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const sendKey = useRef<SendKey | null>(null);
 
   const total = useMemo(
     () => Object.values(selected).reduce((s, v) => s + (parseInt(v, 10) || 0), 0),
@@ -58,22 +60,26 @@ export default function PackageBuilder({ visible, onClose, lang, onCreated }: { 
     });
   };
 
-  const reset = () => { setSelected({}); setDate(''); setNote(''); };
+  const reset = () => { setSelected({}); setDate(''); setNote(''); sendKey.current = null; };
 
   const submit = async () => {
+    if (submitting) return;
     const items = Object.entries(selected)
       .map(([category, v]) => ({ category, max_price: parseInt(v, 10) || 0 }))
       .filter((i) => i.max_price > 0);
     if (!items.length) { Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning); Alert.alert(t.title, t.empty); return; }
     setSubmitting(true);
     try {
-      await createRequest({ event_date: date || null, note: note.trim() || null, items });
+      const form = { event_date: date || null, note: note.trim() || null, items };
+      sendKey.current = keyFor(sendKey.current, form);
+      const { recipients } = await createRequest({ ...form, idempotencyKey: sendKey.current.key });
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      Alert.alert(t.done, t.doneSub);
+      Alert.alert(t.done, recipients ? t.doneSub : t.none);
       reset();
       onCreated?.();
       onClose();
     } catch (e) {
+      console.warn('Request not sent:', e);
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
       Alert.alert(t.err, t.errSub);
     } finally {
