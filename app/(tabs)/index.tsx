@@ -6,6 +6,8 @@ import {
 } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import * as ExpoLinking from 'expo-linking';
+import { router } from 'expo-router';
+import { studioAccess, studioOpen } from '@/lib/weddingStudio';
 import { supabase } from '../../lib/supabase';
 import { sendOrderToTelegram, flushPendingOrderTelegrams } from '../../lib/orderTelegram';
 import { useWindowDimensions, ActivityIndicator, RefreshControl, Dimensions } from 'react-native';
@@ -203,7 +205,7 @@ const TRANSLATIONS = {
         feat1Title: 'Tam tayminq kontrolu', feat1Desc: 'Artistlərin gəlişi, tort çıxarılması və çəkilişin koordinasiyası.',
         feat2Title: 'Menyu & Endirim razılaşması', feat2Desc: 'Restoranlarla optimal qiymət üzrə danışıqlar.',
         feat3Title: 'Nadir lokasiyanın seçimi', feat3Desc: 'Eksklüziv zalların və tarixlərin bronlanması.',
-        tabCatalog: 'KATALOQ', tabCart: 'SMETA', tabConcierge: 'KONSYERj',
+        tabCatalog: 'KATALOQ', tabCart: 'SMETA', tabConcierge: 'KONSYERj', tabStudio: 'MƏNİM TOYUM',
         close: 'BAĞLA', reset: 'SIFIRLA', apply: 'TƏTBİQ ET', save: 'SAXLA',
         priceRange: 'Qiymət aralığı (AZN):', sortTitle: 'Sıralama:',
         sortRating: 'Reytinq', sortAsc: 'Qiymət (↑)', sortDesc: 'Qiymət (↓)',
@@ -283,7 +285,7 @@ const TRANSLATIONS = {
         feat1Title: 'Полный тайминг-контроль', feat1Desc: 'Приезд артистов, вынос торта и координация съемок.',
         feat2Title: 'Согласование меню и скидок', feat2Desc: 'Переговоры с ресторанами для получения оптимальной цены.',
         feat3Title: 'Подбор редких локаций', feat3Desc: 'Бронирование эксклюзивных залов и дат.',
-        tabCatalog: 'КАТАЛОГ', tabCart: 'СМЕТА', tabConcierge: 'КОНСЬЕРЖ',
+        tabCatalog: 'КАТАЛОГ', tabCart: 'СМЕТА', tabConcierge: 'КОНСЬЕРЖ', tabStudio: 'МОЯ СВАДЬБА',
         close: 'ЗАКРЫТЬ', reset: 'СБРОСИТЬ', apply: 'ПРИМЕНИТЬ', save: 'СОХРАНИТЬ',
         priceRange: 'Диапазон цен (AZN):', sortTitle: 'Сортировка:',
         sortRating: 'Рейтинг', sortAsc: 'Цена (↑)', sortDesc: 'Цена (↓)',
@@ -363,7 +365,7 @@ const TRANSLATIONS = {
         feat1Title: 'Full timing control', feat1Desc: 'Arrival of artists, cake presentation and shooting coordination.',
         feat2Title: 'Menu & Discount negotiation', feat2Desc: 'Negotiation with restaurants for the best price.',
         feat3Title: 'Rare location selection', feat3Desc: 'Booking exclusive venues and dates.',
-        tabCatalog: 'CATALOG', tabCart: 'ESTIMATE', tabConcierge: 'CONCIERGE',
+        tabCatalog: 'CATALOG', tabCart: 'ESTIMATE', tabConcierge: 'CONCIERGE', tabStudio: 'MY WEDDING',
         close: 'CLOSE', reset: 'RESET', apply: 'APPLY', save: 'SAVE',
         priceRange: 'Price range (AZN):', sortTitle: 'Sort by:',
         sortRating: 'Rating', sortAsc: 'Price (↑)', sortDesc: 'Price (↓)',
@@ -756,6 +758,33 @@ export default function LuxuryApp() {
     // Not known yet: the account buttons keep their place but stay invisible,
     // so guest buttons never flash for someone who is signed in.
     const authPending = auth.status === 'initializing' || auth.status === 'error';
+
+    // --- Mənim Toyum (wedding studio) ---
+    // The tab shows only when the server switch is on, or for beta accounts (always in local dev).
+    // Sign-in is required: a guest is sent to sign-in first, then the studio opens by itself.
+    const [studioVisible, setStudioVisible] = useState<boolean>(__DEV__);
+    const studioAfterLogin = React.useRef(false);
+    const signedIn = auth.status === 'authed';
+    useEffect(() => {
+        let alive = true;
+        Promise.all([studioOpen(), signedIn ? studioAccess() : Promise.resolve(false)])
+            .then(([open, beta]) => { if (alive) setStudioVisible(__DEV__ || open || beta); })
+            .catch(() => {});
+        return () => { alive = false; };
+    }, [signedIn, auth.userId]);
+    const openStudio = () => {
+        Haptics.selectionAsync();
+        if (signedIn) { router.push('/wedding-studio' as any); return; }
+        studioAfterLogin.current = true;
+        setShowCustomerPortal(true);
+    };
+    useEffect(() => {
+        if (!signedIn || !studioAfterLogin.current) return;
+        studioAfterLogin.current = false;
+        setShowCustomerPortal(false); // the cabinet is a native Modal: close it, then open the studio
+        const id = setTimeout(() => router.push('/wedding-studio' as any), 400);
+        return () => clearTimeout(id);
+    }, [signedIn]);
 
     const translateY = React.useRef(new Animated.Value(0)).current;
     const backdrop = React.useRef(new Animated.Value(0)).current; // 0..0.55 dim behind the sheet
@@ -1244,7 +1273,7 @@ const sendToTelegram = async (promo: PromoState | null, items: ServiceItem[]): P
         },
     });
     const closePartnerPortal = () => { setShowPartnerPortal(false); setPortalTarget(null); };
-    const closeCustomerPortal = () => { setShowCustomerPortal(false); setPortalTarget(null); };
+    const closeCustomerPortal = () => { setShowCustomerPortal(false); setPortalTarget(null); studioAfterLogin.current = false; };
 
     // Card callbacks that never change, so unchanged cards are not redrawn.
     const cardActions = React.useRef({ share: handleShare, open: openDetail });
@@ -1668,16 +1697,34 @@ const sendToTelegram = async (promo: PromoState | null, items: ServiceItem[]): P
                 </ScrollView>
             )}
 
-                        <View style={[styles.tabBar, Platform.OS === 'android' && { paddingBottom: insets.bottom + 10 }]}>
-                <TouchableOpacity style={[styles.tabItem, activeTab === 'catalog' && styles.tabItemActive]} onPress={() => setActiveTab('catalog')}>
-                    <Text style={[styles.tabText, activeTab === 'catalog' && styles.tabTextActive]} allowFontScaling={false} maxFontSizeMultiplier={1}>{t.tabCatalog}</Text>
-                </TouchableOpacity>
-                <TouchableOpacity style={[styles.tabItem, activeTab === 'cart' && styles.tabItemActive]} onPress={() => setActiveTab('cart')}>
-                    <Text style={[styles.tabText, activeTab === 'cart' && styles.tabTextActive]} allowFontScaling={false} maxFontSizeMultiplier={1}>{t.tabCart} {cart.length > 0 ? `(${cart.length})` : ''}</Text>
-                </TouchableOpacity>
-                <TouchableOpacity style={[styles.tabItem, activeTab === 'concierge' && styles.tabItemActive]} onPress={() => setActiveTab('concierge')}>
-                    <Text style={[styles.tabText, activeTab === 'concierge' && styles.tabTextActive]} allowFontScaling={false} maxFontSizeMultiplier={1}>{t.tabConcierge}</Text>
-                </TouchableOpacity>
+            {/* Bottom bar, Instagram-style: icon + small label; the active tab gets a filled icon. */}
+            <View style={[styles.tabBar, Platform.OS === 'android' && { paddingBottom: insets.bottom + 8 }]}>
+                {([
+                    { key: 'catalog', label: t.tabCatalog, icon: 'grid-outline', iconOn: 'grid', badge: 0 },
+                    { key: 'cart', label: t.tabCart, icon: 'receipt-outline', iconOn: 'receipt', badge: cart.length },
+                    { key: 'concierge', label: t.tabConcierge, icon: 'sparkles-outline', iconOn: 'sparkles', badge: 0 },
+                ] as const).map(tab => {
+                    const on = activeTab === tab.key;
+                    return (
+                        <TouchableOpacity key={tab.key} style={styles.tabItem} onPress={() => setActiveTab(tab.key)} activeOpacity={0.7}>
+                            <View>
+                                <Ionicons name={on ? tab.iconOn : tab.icon} size={24} color={on ? '#2C2623' : '#A0968E'} />
+                                {tab.badge > 0 && (
+                                    <View style={styles.tabBadge}>
+                                        <Text style={styles.tabBadgeText} allowFontScaling={false}>{tab.badge > 9 ? '9+' : tab.badge}</Text>
+                                    </View>
+                                )}
+                            </View>
+                            <Text style={[styles.tabText, on && styles.tabTextActive]} allowFontScaling={false} maxFontSizeMultiplier={1} numberOfLines={1}>{tab.label}</Text>
+                        </TouchableOpacity>
+                    );
+                })}
+                {studioVisible && (
+                    <TouchableOpacity style={styles.tabItem} onPress={openStudio} activeOpacity={0.7}>
+                        <Ionicons name="heart" size={24} color="#C9A24A" />
+                        <Text style={[styles.tabText, styles.tabTextStudio]} allowFontScaling={false} maxFontSizeMultiplier={1} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>{t.tabStudio}</Text>
+                    </TouchableOpacity>
+                )}
             </View>
 
             {/* 'popup' banners now live in the Stories row above the catalog */}
@@ -2101,11 +2148,13 @@ const styles = StyleSheet.create(premiumStyles(scaled({
     conciergeFeatureBox: { backgroundColor: '#FFF', padding: 14, borderRadius: 12, borderWidth: 1, borderColor: '#EFECE6' },
     conciergeFeatureTitle: { fontSize: 13, fontWeight: '700', color: '#2C2623', marginBottom: 4 },
     conciergeFeatureDesc: { fontSize: 12, color: '#8A7E75' },
-    tabBar: { flexDirection: 'row', backgroundColor: '#FFF', borderTopWidth: 1, borderTopColor: '#EFECE6', paddingBottom: Platform.OS === 'ios' ? 20 : 10, paddingTop: 10 },
-    tabItem: { flex: 1, alignItems: 'center', paddingVertical: 6 },
-    tabItemActive: { borderTopWidth: 2, borderTopColor: '#2C2623', marginTop: -10, paddingTop: 14 },
-    tabText: { fontSize: 11, fontWeight: '700', color: '#A0968E' },
+    tabBar: { flexDirection: 'row', backgroundColor: '#FFF', borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: '#E4DED4', paddingBottom: Platform.OS === 'ios' ? 22 : 8, paddingTop: 8 },
+    tabItem: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingTop: 2, gap: 3 },
+    tabText: { fontSize: 10, fontWeight: '600', color: '#A0968E', letterSpacing: 0.3, includeFontPadding: false },
+    tabBadge: { position: 'absolute', top: -4, right: -10, minWidth: 17, height: 17, borderRadius: 9, paddingHorizontal: 4, backgroundColor: '#C9A24A', alignItems: 'center', justifyContent: 'center', borderWidth: 1.5, borderColor: '#FFF' },
+    tabBadgeText: { color: '#FFF', fontSize: 9, fontWeight: '800' },
     tabTextActive: { color: '#2C2623' },
+    tabTextStudio: { color: '#B8902F', fontWeight: '700' },
     modalOverlayCenter: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'center', alignItems: 'center', paddingHorizontal: 20 },
     datePickerModalContent: { width: '100%', maxWidth: 360, backgroundColor: '#FFF', borderRadius: 20, padding: 16, elevation: 5, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.25, shadowRadius: 4 },
     modalOverlayBottom: { flex: 1, justifyContent: 'flex-end' },

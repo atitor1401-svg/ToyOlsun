@@ -58,6 +58,12 @@ async function call(action: string, payload: Record<string, unknown>) {
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, apikey: ANON },
     body: JSON.stringify({ action, ...payload }),
   });
+  if (res.status === 401) {
+    // If the server no longer knows this session, this signs the phone out.
+    await supabase.auth.getUser();
+    const { data } = await supabase.auth.getSession();
+    if (!data.session) throw new Error('session_ended');
+  }
   const json = await res.json().catch(() => ({}));
   if (!res.ok) throw Object.assign(new Error(json?.error || 'request_failed'), { status: res.status, info: json });
   return json;

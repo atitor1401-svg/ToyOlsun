@@ -553,7 +553,7 @@ function CustomerDashboard({ lang, onClose, target }: { lang: Language; onClose:
             });
             if (error) throw error;
             Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-            await supabase.auth.signOut();
+            await supabase.auth.signOut({ scope: 'local' });
             await signOutGoogle();
         } catch (e) {
             console.error('Delete account error:', e);

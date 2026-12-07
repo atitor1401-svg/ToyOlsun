@@ -174,6 +174,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }, [readSession]);
 
     const { userId, user, status } = state;
+
+    // The server may have ended this session (account deleted, password reset,
+    // signed out everywhere). Reading data still works until the token expires,
+    // so ask: on a missing session supabase-js signs this phone out.
+    useEffect(() => {
+        if (status !== 'authed') return;
+        const verify = () => {
+            supabase.auth.getUser()
+                .then(({ error }) => { if (error) console.warn('Session check:', error.message); })
+                .catch(e => console.warn('Session check:', e));
+        };
+        verify();
+        const sub = AppState.addEventListener('change', s => { if (s === 'active') verify(); });
+        return () => sub.remove();
+    }, [status, userId]);
     // Latest values for callbacks that must not be re-created on every change.
     const userRef = useRef(user);
     const profileRef = useRef(state.profile);
@@ -203,7 +218,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             // be for the other kind of account is undone before showing anything.
             if (answer.expected && answer.expected !== answer.profile.role) {
                 await writeIntent(null);
-                await supabase.auth.signOut();
+                await supabase.auth.signOut({ scope: 'local' });
                 return;
             }
             if (answer.expected) await writeIntent(null);
@@ -257,7 +272,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                 await writeIntent(null);
                 if (answer.profile.role !== role) {
                     // Wrong portal: leave before anything is shown or loaded.
-                    await supabase.auth.signOut();
+                    await supabase.auth.signOut({ scope: 'local' });
                     user = null;
                     return { ok: false, reason: 'wrongRole' };
                 }
@@ -294,7 +309,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     const signOut = useCallback(async () => {
         await unregisterPushTokenForUser();
-        const { error } = await supabase.auth.signOut();
+        // Only this phone: the same account stays signed in on other phones.
+        const { error } = await supabase.auth.signOut({ scope: 'local' });
         if (error) console.warn('Sign-out:', error.message);
         await signOutGoogle();
     }, []);

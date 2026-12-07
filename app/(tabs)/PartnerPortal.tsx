@@ -808,9 +808,21 @@ function ServiceForm({
         setVideoUris((prev) => [...prev, { uri: asset.uri, thumb }]);
         Haptics.selectionAsync();
     };
+    const videoErrorText = (e: any) => e?.message === 'session_ended'
+        ? (lang === 'ru' ? 'Сессия завершена. Войдите снова.' : lang === 'en' ? 'Your session ended. Please sign in again.' : 'Sessiya bitib. Yenidən daxil olun.')
+        : (lang === 'ru' ? 'Попробуйте ещё раз.' : lang === 'en' ? 'Please try again.' : 'Yenidən cəhd edin.');
     const removeExistingVideo = async (v: { id: string; status: string }) => {
         setExistingVideos((prev) => prev.filter((x) => x.id !== v.id));
-        try { await deleteServiceVideo(v.id); catalogResource.invalidate(); } catch { setExistingVideos((prev) => [...prev, v]); }
+        try {
+            await deleteServiceVideo(v.id);
+            catalogResource.invalidate();
+        } catch (e: any) {
+            console.warn('Video not deleted:', e);
+            setExistingVideos((prev) => [...prev, v]);
+            Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+            const title = lang === 'ru' ? 'Видео не удалено' : lang === 'en' ? 'Video not deleted' : 'Video silinmədi';
+            Alert.alert(title, videoErrorText(e));
+        }
     };
 
     const pickImages = async () => {
@@ -938,11 +950,11 @@ function ServiceForm({
                     try {
                         setUploadProgress((p) => ({ ...p, [vu.uri]: 0 }));
                         await uploadServiceVideo(serviceId, vu.uri, { onProgress: (f) => setUploadProgress((p) => ({ ...p, [vu.uri]: f })) });
-                    } catch (ve) {
+                    } catch (ve: any) {
                         console.error('Video upload error:', ve);
                         Alert.alert(
                             lang === 'ru' ? 'Видео не загружено' : lang === 'en' ? 'Video not uploaded' : 'Video yüklənmədi',
-                            lang === 'ru' ? 'Услуга сохранена, но одно видео не загрузилось.' : lang === 'en' ? 'The service was saved, but a video did not upload.' : 'Xidmət yadda saxlanıldı, amma bir video yüklənmədi.',
+                            (lang === 'ru' ? 'Услуга сохранена, но одно видео не загрузилось. ' : lang === 'en' ? 'The service was saved, but a video did not upload. ' : 'Xidmət yadda saxlanıldı, amma bir video yüklənmədi. ') + videoErrorText(ve),
                         );
                     }
                 }
@@ -1321,7 +1333,7 @@ function Dashboard({ lang, onClose, target }: { lang: Language; onClose: () => v
             console.log('Delete account response:', JSON.stringify({ data, error }, null, 2));
             if (error) throw error;
             Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-            await supabase.auth.signOut();
+            await supabase.auth.signOut({ scope: 'local' });
             await signOutGoogle();
         } catch (e: any) {
             console.error('Delete account error:', e);
