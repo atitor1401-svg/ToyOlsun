@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="az">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#FAF7F2">
+<title>Toy Olsun — Dəvətnamə</title>
+<style>
+  :root { --bg:#FAF7F2; --card:#fff; --ink:#2C2623; --ink2:#5C5047; --muted:#8A7E75; --line:#EFE8DD; --gold:#C9A24A; --goldSoft:#F7EDD3; --green:#3E8E5E; --red:#C0493B; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--ink); font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif; -webkit-font-smoothing: antialiased; min-height: 100vh; }
+  .serif { font-family: 'Cormorant Garamond', 'Playfair Display', Georgia, 'Times New Roman', serif; }
+  .wrap { max-width: 520px; margin: 0 auto; padding: 22px 18px 40px; }
+  .top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 18px; }
+  .brand { font-size: 13px; letter-spacing: 3px; color: var(--gold); font-weight: 600; text-decoration: none; }
+  .langs button { border: 1px solid var(--line); background: var(--card); color: var(--ink2); border-radius: 999px; padding: 5px 10px; font-size: 12px; margin-left: 4px; cursor: pointer; }
+  .langs button.on { background: var(--ink); color: #fff; border-color: var(--ink); }
+  .hero { position: relative; text-align: center; background: linear-gradient(160deg, #FFFDF8 0%, #F7EDD3 100%); border: 1px solid var(--goldSoft); border-radius: 28px; padding: 38px 22px 32px; overflow: hidden; }
+  .hero:before, .hero:after { content: ''; position: absolute; width: 180px; height: 180px; border-radius: 50%; border: 1px solid rgba(201,162,74,.25); }
+  .hero:before { top: -70px; left: -60px; } .hero:after { bottom: -80px; right: -70px; }
+  .kicker { font-size: 11px; letter-spacing: 4px; color: var(--gold); font-weight: 600; }
+  .dear { margin-top: 16px; font-size: 17px; color: var(--ink2); }
+  .names { font-size: 46px; line-height: 1.05; margin-top: 14px; font-weight: 500; }
+  .amp { display: block; font-size: 30px; color: var(--gold); font-style: italic; margin: 2px 0; }
+  .lead { margin-top: 16px; font-size: 15px; color: var(--ink2); line-height: 1.5; }
+  .date { margin-top: 18px; font-size: 22px; }
+  .count { display: inline-block; margin-top: 12px; background: var(--card); border: 1px solid var(--goldSoft); border-radius: 999px; padding: 7px 14px; font-size: 13px; color: var(--ink2); }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 22px; padding: 20px; margin-top: 14px; }
+  .h { font-size: 24px; margin-bottom: 12px; font-weight: 600; }
+  .seat { display: flex; gap: 10px; }
+  .box { flex: 1; text-align: center; background: var(--bg); border: 1px solid var(--line); border-radius: 18px; padding: 14px 6px; }
+  .big { font-size: 40px; line-height: 1; color: var(--ink); }
+  .lbl { font-size: 12px; color: var(--muted); margin-top: 6px; }
+  .note { font-size: 13px; color: var(--muted); margin-top: 10px; text-align: center; line-height: 1.45; }
+  .rsvp { display: flex; gap: 10px; margin-top: 14px; }
+  .rsvp button { flex: 1; padding: 14px 8px; border-radius: 16px; font-size: 15px; font-weight: 600; cursor: pointer; border: 1.5px solid; background: #fff; }
+  .yes { color: var(--green); border-color: var(--green) !important; } .yes.on { background: var(--green) !important; color: #fff; }
+  .no { color: var(--red); border-color: var(--red) !important; } .no.on { background: var(--red) !important; color: #fff; }
+  .rsvp button:disabled { opacity: .6; }
+  .venue { font-size: 18px; font-weight: 600; }
+  .addr { font-size: 14px; color: var(--ink2); margin-top: 4px; }
+  .map { display: inline-block; margin-top: 12px; color: var(--gold); font-weight: 600; text-decoration: none; font-size: 14px; }
+  .tl { position: relative; padding-left: 4px; }
+  .ev { display: flex; gap: 14px; align-items: flex-start; padding: 8px 0; }
+  .ev .t { width: 52px; font-weight: 600; font-size: 14px; color: var(--gold); padding-top: 1px; }
+  .ev .d { width: 10px; height: 10px; border-radius: 50%; background: var(--gold); margin-top: 5px; box-shadow: 0 0 0 4px var(--goldSoft); flex-shrink: 0; }
+  .ev .n { font-size: 15px; color: var(--ink); line-height: 1.4; }
+  .foot { text-align: center; margin-top: 26px; font-size: 12px; color: var(--muted); }
+  .foot a { color: var(--gold); text-decoration: none; font-weight: 600; }
+  .center { text-align: center; padding: 70px 10px; color: var(--muted); font-size: 15px; line-height: 1.5; }
+  .spin { width: 34px; height: 34px; border-radius: 50%; border: 3px solid var(--goldSoft); border-top-color: var(--gold); margin: 0 auto 14px; animation: r 0.9s linear infinite; }
+  @keyframes r { to { transform: rotate(360deg); } }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top">
+    <a class="brand" href="https://toyolsun.world/">TOY OLSUN</a>
+    <div class="langs"><button data-l="az">AZ</button><button data-l="ru">RU</button><button data-l="en">EN</button></div>
+  </div>
+  <div id="app"><div class="center"><div class="spin"></div></div></div>
+  <div class="foot"><span id="made"></span> <a href="https://toyolsun.world/download/">Toy Olsun</a></div>
+</div>
+<script>
+(function () {
+  'use strict';
+  // Public, read-only key (the same one the app ships with). The database only answers through
+  // three functions that return what the couple allowed: never the guest list or phone numbers.
+  var API = 'https://xokarxcpcjvmassjheka.supabase.co/rest/v1/rpc/';
+  var KEY = 'sb_publishable_AqCQzEaXNamJ_2VH8UdM3Q_cyF5yFmn';
+
+  var T = {
+    az: { top: 'DƏVƏTNAMƏ', dear: 'Hörmətli', invite: 'Sizi həyatımızın ən xoşbəxt gününə dəvət edirik!', days: 'gün qalıb', today: 'Toy bu gündür!', passed: 'Toy keçib',
+          seatH: 'Yeriniz', table: 'Masa', seat: 'Yer', noSeat: 'Masanız tezliklə təyin olunacaq.', rsvpH: 'Gələcəksiniz?', yes: 'Gələcəm', no: 'Gələ bilməyəcəm',
+          thanksYes: 'Təşəkkür edirik! Sizi gözləyirik.', thanksNo: 'Təəssüf edirik. Cavabınız üçün təşəkkür edirik.', err: 'Cavab göndərilmədi. Yenidən cəhd edin.',
+          venueH: 'Məkan', map: 'Xəritədə aç →', progH: 'Proqram', notFound: 'Səhifə tapılmadı və ya hələ bağlıdır.', netErr: 'Bağlantı xətası. Səhifəni yeniləyin.', made: 'Hazırlanıb:',
+          months: ['yanvar','fevral','mart','aprel','may','iyun','iyul','avqust','sentyabr','oktyabr','noyabr','dekabr'] },
+    ru: { top: 'ПРИГЛАШЕНИЕ', dear: 'Уважаемый(ая)', invite: 'Приглашаем вас разделить с нами самый счастливый день!', days: 'дней до свадьбы', today: 'Свадьба сегодня!', passed: 'Свадьба прошла',
+          seatH: 'Ваше место', table: 'Стол', seat: 'Место', noSeat: 'Ваш стол скоро назначат.', rsvpH: 'Вы придёте?', yes: 'Приду', no: 'Не смогу',
+          thanksYes: 'Спасибо! Ждём вас.', thanksNo: 'Очень жаль. Спасибо за ответ.', err: 'Ответ не отправлен. Попробуйте ещё раз.',
+          venueH: 'Место', map: 'Открыть на карте →', progH: 'Программа', notFound: 'Страница не найдена или пока закрыта.', netErr: 'Ошибка связи. Обновите страницу.', made: 'Сделано в',
+          months: ['января','февраля','марта','апреля','мая','июня','июля','августа','сентября','октября','ноября','декабря'] },
+    en: { top: 'INVITATION', dear: 'Dear', invite: 'We invite you to share the happiest day of our lives!', days: 'days to go', today: 'The wedding is today!', passed: 'The wedding has passed',
+          seatH: 'Your seat', table: 'Table', seat: 'Seat', noSeat: 'Your table will be assigned soon.', rsvpH: 'Will you come?', yes: "I'll come", no: "Can't come",
+          thanksYes: 'Thank you! We look forward to seeing you.', thanksNo: 'We are sorry. Thank you for replying.', err: 'Reply not sent. Please try again.',
+          venueH: 'Venue', map: 'Open in maps →', progH: 'Program', notFound: 'Page not found or not public yet.', netErr: 'Connection error. Please reload.', made: 'Made with',
+          months: ['January','February','March','April','May','June','July','August','September','October','November','December'] }
+  };
+
+  var nav = (navigator.language || 'az').slice(0, 2);
+  var lang = localStorage.getItem('toy.lang') || (nav === 'ru' ? 'ru' : nav === 'en' ? 'en' : 'az');
+  var hash = new URLSearchParams(location.hash.slice(1));
+  var token = hash.get('i'), slug = hash.get('w');
+  var data = null, failed = null, busy = false;
+
+  function rpc(fn, body) {
+    return fetch(API + fn, { method: 'POST', headers: { apikey: KEY, 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); });
+  }
+  function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+  function fmtDate(iso, t) {
+    if (!iso) return '';
+    var p = iso.split('-').map(Number);
+    return lang === 'en' ? t.months[p[1] - 1] + ' ' + p[2] + ', ' + p[0] : p[2] + ' ' + t.months[p[1] - 1] + ' ' + p[0];
+  }
+  function daysLeft(iso) {
+    if (!iso) return null;
+    var p = iso.split('-').map(Number), d = new Date(p[0], p[1] - 1, p[2]), n = new Date(); n.setHours(0, 0, 0, 0);
+    return Math.round((d - n) / 864e5);
+  }
+
+  function render() {
+    var t = T[lang], app = document.getElementById('app');
+    document.documentElement.lang = lang;
+    document.querySelectorAll('.langs button').forEach(function (b) { b.classList.toggle('on', b.dataset.l === lang); });
+    document.getElementById('made').textContent = t.made;
+    app.textContent = '';
+    if (failed) { app.appendChild(el('div', 'center', failed === 'net' ? t.netErr : t.notFound)); return; }
+    if (!data) { var c = el('div', 'center'); c.appendChild(el('div', 'spin')); app.appendChild(c); return; }
+
+    var hero = el('div', 'hero');
+    hero.appendChild(el('div', 'kicker', t.top));
+    if (data.guest) hero.appendChild(el('div', 'dear', t.dear + ' ' + data.guest + ','));
+    var names = el('div', 'names serif');
+    names.appendChild(document.createTextNode(data.groom || ''));
+    names.appendChild(el('span', 'amp serif', '&'));
+    names.appendChild(document.createTextNode(data.bride || ''));
+    hero.appendChild(names);
+    hero.appendChild(el('div', 'lead', t.invite));
+    if (data.date) {
+      hero.appendChild(el('div', 'date serif', fmtDate(data.date, t)));
+      var dl = daysLeft(data.date);
+      hero.appendChild(el('div', 'count', dl > 0 ? dl + ' ' + t.days : dl === 0 ? t.today : t.passed));
+    }
+    app.appendChild(hero);
+    document.title = (data.groom || '') + ' & ' + (data.bride || '') + ' — Toy Olsun';
+
+    if (data.guest) {
+      var s = el('div', 'card');
+      s.appendChild(el('div', 'h serif', t.seatH));
+      var row = el('div', 'seat');
+      var b1 = el('div', 'box'); b1.appendChild(el('div', 'big serif', data.table || '—')); b1.appendChild(el('div', 'lbl', t.table));
+      var b2 = el('div', 'box'); b2.appendChild(el('div', 'big serif', data.seat != null ? String(data.seat) : '—')); b2.appendChild(el('div', 'lbl', t.seat));
+      row.appendChild(b1); row.appendChild(b2); s.appendChild(row);
+      if (!data.table) s.appendChild(el('div', 'note', t.noSeat));
+      app.appendChild(s);
+
+      var r = el('div', 'card');
+      r.appendChild(el('div', 'h serif', t.rsvpH));
+      var btns = el('div', 'rsvp');
+      var yes = el('button', 'yes' + (data.status === 'confirmed' ? ' on' : ''), t.yes);
+      var no = el('button', 'no' + (data.status === 'declined' ? ' on' : ''), t.no);
+      [yes, no].forEach(function (b, i) {
+        b.disabled = busy || data.status === 'arrived';
+        b.onclick = function () { answer(i === 0 ? 'confirmed' : 'declined'); };
+        btns.appendChild(b);
+      });
+      r.appendChild(btns);
+      var msg = data._err ? t.err : data.status === 'confirmed' ? t.thanksYes : data.status === 'declined' ? t.thanksNo : '';
+      if (msg) r.appendChild(el('div', 'note', msg));
+      app.appendChild(r);
+    }
+
+    if (data.venue || data.address) {
+      var v = el('div', 'card');
+      v.appendChild(el('div', 'h serif', t.venueH));
+      if (data.venue) v.appendChild(el('div', 'venue', data.venue));
+      if (data.address) v.appendChild(el('div', 'addr', data.address));
+      var a = el('a', 'map', t.map);
+      a.href = 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent([data.venue, data.address].filter(Boolean).join(', '));
+      a.target = '_blank'; a.rel = 'noopener noreferrer';
+      v.appendChild(a);
+      app.appendChild(v);
+    }
+
+    if (data.program && data.program.length) {
+      var p = el('div', 'card');
+      p.appendChild(el('div', 'h serif', t.progH));
+      var tl = el('div', 'tl');
+      data.program.forEach(function (x) {
+        var ev = el('div', 'ev');
+        ev.appendChild(el('div', 't', x.time)); ev.appendChild(el('div', 'd')); ev.appendChild(el('div', 'n', x.title));
+        tl.appendChild(ev);
+      });
+      p.appendChild(tl);
+      app.appendChild(p);
+    }
+  }
+
+  function answer(status) {
+    if (busy || !token) return;
+    busy = true; data._err = false; render();
+    rpc('wedding_rsvp', { p_token: token, p_answer: status })
+      .then(function (res) { if (res) data.status = res; else data._err = true; })
+      .catch(function () { data._err = true; })
+      .then(function () { busy = false; render(); });
+  }
+
+  document.querySelectorAll('.langs button').forEach(function (b) {
+    b.onclick = function () { lang = b.dataset.l; localStorage.setItem('toy.lang', lang); render(); };
+  });
+
+  render();
+  var req = token && /^[a-f0-9]{64}$/.test(token) ? rpc('wedding_invite', { p_token: token })
+          : slug && /^[a-z0-9-]{3,60}$/.test(slug) ? rpc('wedding_public', { p_slug: slug })
+          : Promise.resolve(null);
+  req.then(function (d) { if (d) data = d; else failed = 'nf'; })
+     .catch(function () { failed = 'net'; })
+     .then(render);
+})();
+</script>
+</body>
+</html>
