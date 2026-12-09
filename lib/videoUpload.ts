@@ -49,16 +49,18 @@ const ANON = 'sb_publishable_AqCQzEaXNamJ_2VH8UdM3Q_cyF5yFmn';
 export const MAX_VIDEO_SIZE = 60 * 1024 * 1024; // 60 MB
 export const MAX_VIDEO_SECONDS = 60;
 
-async function call(action: string, payload: Record<string, unknown>) {
+// `guestOk`: the server answers this action for visitors who are not signed in (only watching a
+// video). Everything else still needs a signed-in user. (Restored from 1.2.3, commit e1248fc.)
+async function call(action: string, payload: Record<string, unknown>, guestOk = false) {
   const { data: { session } } = await supabase.auth.getSession();
   const token = session?.access_token;
-  if (!token) throw new Error('not_authenticated');
+  if (!token && !guestOk) throw new Error('not_authenticated');
   const res = await fetch(FN_URL, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, apikey: ANON },
+    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}), apikey: ANON },
     body: JSON.stringify({ action, ...payload }),
   });
-  if (res.status === 401) {
+  if (res.status === 401 && token) {
     // If the server no longer knows this session, this signs the phone out.
     await supabase.auth.getUser();
     const { data } = await supabase.auth.getSession();
@@ -179,6 +181,7 @@ export async function getServiceVideos(serviceId: number): Promise<{ id: string;
 
 /** Short-lived playback URL for a ready video. */
 export async function getPlaybackUrl(videoId: string): Promise<string> {
-  const { url } = await call('playback', { video_id: videoId });
+  // Guests can watch too: the server serves ready videos of approved services to anyone.
+  const { url } = await call('playback', { video_id: videoId }, true);
   return url;
 }

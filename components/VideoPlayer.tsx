@@ -1,4 +1,5 @@
 import React from 'react';
+import { Platform } from 'react-native';
 import { getPlaybackUrl } from '@/lib/videoUpload';
 import VideoHero from './VideoHero';
 
@@ -12,11 +13,18 @@ try { VideoMod = require('expo-video'); } catch (_e) { VideoMod = null; }
 // Exists only while a video is being watched; unmounting releases the player.
 function NativePlayer({ source, style, onError }: { source: string; style?: any; onError: () => void }) {
   // useCaching keeps the file on the phone, so watching again does not download it again.
+  // Android: play() is called once the player is mounted (as in 1.2.1) and not inside the
+  // setup callback, which ended the video at once on Samsung/Huawei. (Restored from 1.2.3, 7dda8ce.)
+  const android = Platform.OS === 'android';
   const player = VideoMod.useVideoPlayer({ uri: source, useCaching: true }, (p: any) => {
     p.loop = false;
     p.audioMixingMode = 'doNotMix';
-    p.play();
+    if (!android) p.play();
   });
+  React.useEffect(() => {
+    if (!android) return;
+    try { player.play(); } catch (_e) { /* ignore */ }
+  }, [android, player]);
   React.useEffect(() => {
     const sub = player.addListener('statusChange', ({ status }: { status: string }) => {
       if (status === 'error') onError();
