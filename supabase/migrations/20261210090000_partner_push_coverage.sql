@@ -228,4 +228,8 @@ begin
     return new;
 end $$;
 
+revoke all on function public.orders_set_owner() from public, anon, authenticated;
+revoke all on function public.request_offer_push_trigger() from public, anon, authenticated;
+revoke all on function public.request_recipient_push_trigger() from public, anon, authenticated;
+
 commit;
