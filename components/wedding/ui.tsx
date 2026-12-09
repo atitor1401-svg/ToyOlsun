@@ -1,6 +1,6 @@
 // Small shared building blocks for Mənim Toyum screens.
 import React from 'react';
-import { KeyboardAvoidingView, Modal, Platform, Pressable, StyleSheet, Text, TextInput, View, type TextInputProps, type ViewStyle } from 'react-native';
+import { KeyboardAvoidingView, Modal, Pressable, StyleSheet, Text, TextInput, View, type TextInputProps, type ViewStyle } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { C, F, shadow } from './theme';
 
@@ -83,7 +83,7 @@ export function Stepper({ value, onChange, min = 0, max = 9 }: { value: number; 
 export function Sheet({ visible, title, onClose, children }: { visible: boolean; title: string; onClose: () => void; children: React.ReactNode }) {
     return (
         <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose} statusBarTranslucent>
-            <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={ui.sheetWrap}>
+            <KeyboardAvoidingView behavior="padding" style={ui.sheetWrap}>
                 <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
                 <View style={ui.sheet}>
                     <View style={ui.grab} />

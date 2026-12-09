@@ -205,7 +205,8 @@ const TRANSLATIONS = {
         feat1Title: 'Tam tayminq kontrolu', feat1Desc: 'Artistlərin gəlişi, tort çıxarılması və çəkilişin koordinasiyası.',
         feat2Title: 'Menyu & Endirim razılaşması', feat2Desc: 'Restoranlarla optimal qiymət üzrə danışıqlar.',
         feat3Title: 'Nadir lokasiyanın seçimi', feat3Desc: 'Eksklüziv zalların və tarixlərin bronlanması.',
-        tabCatalog: 'KATALOQ', tabCart: 'SMETA', tabConcierge: 'KONSYERj', tabStudio: 'MƏNİM TOYUM',
+        tabCatalog: 'KATALOQ', tabCart: 'SMETA', tabConcierge: 'KONSYERj', tabStudio: 'MƏNİM TOYUM', tabSearch: 'AXTAR',
+        studioHintTitle: 'Başlamaq üçün sizə uyğun qeydiyyat növünü seçin.', studioAsCustomer: 'Müştəri kimi daxil ol', studioAsPartner: 'Partnyor kimi daxil ol',
         close: 'BAĞLA', reset: 'SIFIRLA', apply: 'TƏTBİQ ET', save: 'SAXLA',
         priceRange: 'Qiymət aralığı (AZN):', sortTitle: 'Sıralama:',
         sortRating: 'Reytinq', sortAsc: 'Qiymət (↑)', sortDesc: 'Qiymət (↓)',
@@ -285,7 +286,8 @@ const TRANSLATIONS = {
         feat1Title: 'Полный тайминг-контроль', feat1Desc: 'Приезд артистов, вынос торта и координация съемок.',
         feat2Title: 'Согласование меню и скидок', feat2Desc: 'Переговоры с ресторанами для получения оптимальной цены.',
         feat3Title: 'Подбор редких локаций', feat3Desc: 'Бронирование эксклюзивных залов и дат.',
-        tabCatalog: 'КАТАЛОГ', tabCart: 'СМЕТА', tabConcierge: 'КОНСЬЕРЖ', tabStudio: 'МОЯ СВАДЬБА',
+        tabCatalog: 'КАТАЛОГ', tabCart: 'СМЕТА', tabConcierge: 'КОНСЬЕРЖ', tabStudio: 'МОЯ СВАДЬБА', tabSearch: 'ПОИСК',
+        studioHintTitle: 'Чтобы начать, выберите подходящий тип регистрации.', studioAsCustomer: 'Войти как клиент', studioAsPartner: 'Войти как партнёр',
         close: 'ЗАКРЫТЬ', reset: 'СБРОСИТЬ', apply: 'ПРИМЕНИТЬ', save: 'СОХРАНИТЬ',
         priceRange: 'Диапазон цен (AZN):', sortTitle: 'Сортировка:',
         sortRating: 'Рейтинг', sortAsc: 'Цена (↑)', sortDesc: 'Цена (↓)',
@@ -365,7 +367,8 @@ const TRANSLATIONS = {
         feat1Title: 'Full timing control', feat1Desc: 'Arrival of artists, cake presentation and shooting coordination.',
         feat2Title: 'Menu & Discount negotiation', feat2Desc: 'Negotiation with restaurants for the best price.',
         feat3Title: 'Rare location selection', feat3Desc: 'Booking exclusive venues and dates.',
-        tabCatalog: 'CATALOG', tabCart: 'ESTIMATE', tabConcierge: 'CONCIERGE', tabStudio: 'MY WEDDING',
+        tabCatalog: 'CATALOG', tabCart: 'ESTIMATE', tabConcierge: 'CONCIERGE', tabStudio: 'MY WEDDING', tabSearch: 'SEARCH',
+        studioHintTitle: 'To start, choose the registration type that suits you.', studioAsCustomer: 'Continue as customer', studioAsPartner: 'Continue as partner',
         close: 'CLOSE', reset: 'RESET', apply: 'APPLY', save: 'SAVE',
         priceRange: 'Price range (AZN):', sortTitle: 'Sort by:',
         sortRating: 'Rating', sortAsc: 'Price (↑)', sortDesc: 'Price (↓)',
@@ -763,6 +766,11 @@ export default function LuxuryApp() {
     // The tab shows only when the server switch is on, or for beta accounts (always in local dev).
     // Sign-in is required: a guest is sent to sign-in first, then the studio opens by itself.
     const [studioVisible, setStudioVisible] = useState<boolean>(__DEV__);
+    // The bottom bar floats over the content (translucent, Instagram-style); its real height is measured.
+    const [tabBarH, setTabBarH] = useState(60);
+    // iOS: the screen already stops above the home indicator. Android: lift the capsule above the system bar.
+    const tabBarBottom = Platform.OS === 'android' ? insets.bottom + 22 : 20;
+    const tabBarSpace = tabBarH + tabBarBottom;
     const studioAfterLogin = React.useRef(false);
     const signedIn = auth.status === 'authed';
     useEffect(() => {
@@ -772,19 +780,31 @@ export default function LuxuryApp() {
             .catch(() => {});
         return () => { alive = false; };
     }, [signedIn, auth.userId]);
+    // A guest gets an info sheet right there: choose the registration type (customer or partner),
+    // so a business owner never lands in the wrong role.
+    const [studioHint, setStudioHint] = useState(false);
     const openStudio = () => {
         Haptics.selectionAsync();
         if (signedIn) { router.push('/wedding-studio' as any); return; }
         studioAfterLogin.current = true;
-        setShowCustomerPortal(true);
+        setStudioHint(true);
     };
+    // Native Modals can't open while another is closing (iOS): wait for the sheet to go away first.
+    const studioPick = (as: 'customer' | 'partner') => {
+        setStudioHint(false);
+        if (as === 'partner') studioAfterLogin.current = false;
+        setTimeout(() => (as === 'customer' ? setShowCustomerPortal(true) : setShowPartnerPortal(true)), 350);
+    };
+    const dismissStudioHint = () => { studioAfterLogin.current = false; setStudioHint(false); };
     useEffect(() => {
         if (!signedIn || !studioAfterLogin.current) return;
         studioAfterLogin.current = false;
+        setStudioHint(false);
+        if (auth.role !== 'customer') return; // signed up as a partner: stay in the partner flow
         setShowCustomerPortal(false); // the cabinet is a native Modal: close it, then open the studio
         const id = setTimeout(() => router.push('/wedding-studio' as any), 400);
         return () => clearTimeout(id);
-    }, [signedIn]);
+    }, [signedIn, auth.role]);
 
     const translateY = React.useRef(new Animated.Value(0)).current;
     const backdrop = React.useRef(new Animated.Value(0)).current; // 0..0.55 dim behind the sheet
@@ -1273,7 +1293,7 @@ const sendToTelegram = async (promo: PromoState | null, items: ServiceItem[]): P
         },
     });
     const closePartnerPortal = () => { setShowPartnerPortal(false); setPortalTarget(null); };
-    const closeCustomerPortal = () => { setShowCustomerPortal(false); setPortalTarget(null); studioAfterLogin.current = false; };
+    const closeCustomerPortal = () => { setShowCustomerPortal(false); setPortalTarget(null); };
 
     // Card callbacks that never change, so unchanged cards are not redrawn.
     const cardActions = React.useRef({ share: handleShare, open: openDetail });
@@ -1335,7 +1355,7 @@ const sendToTelegram = async (promo: PromoState | null, items: ServiceItem[]): P
                         { type: 'khyna' as EventType, title: t.khyna, desc: t.khynaDesc },
                         { type: 'birthday' as EventType, title: t.birthday, desc: t.birthdayDesc },
                     ].map((item, idx) => (
-                        <TouchableOpacity key={item.type} style={styles.eventTypeCard} activeOpacity={0.88} onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium); setSelectedEventType(item.type); }}>
+                        <TouchableOpacity key={item.type} style={styles.eventTypeCard} activeOpacity={0.88} onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium); dismissStudioHint(); setSelectedEventType(item.type); }}>
                             <Image
                                 source={eventCovers[item.type] ? { uri: eventCovers[item.type] } : BUNDLED_COVERS[item.type]}
                                 style={StyleSheet.absoluteFill}
@@ -1395,7 +1415,7 @@ const sendToTelegram = async (promo: PromoState | null, items: ServiceItem[]): P
             {activeTab === 'catalog' && (
                 <FlatList
                     style={styles.scrollArea}
-                    contentContainerStyle={styles.scrollContent}
+                    contentContainerStyle={[styles.scrollContent, { paddingBottom: tabBarSpace + 20 }]}
                     showsVerticalScrollIndicator={false}
                     refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={Brand.gold} colors={[Brand.gold]} />}
                     data={loadingServices || loadError ? NO_SERVICES : filteredServices}
@@ -1410,12 +1430,12 @@ const sendToTelegram = async (promo: PromoState | null, items: ServiceItem[]): P
                     <View style={styles.configCard}>
                         <Text style={styles.configHeader}>{t.paramsTitle}</Text>
                         <View style={styles.configRow}>
-                            <TouchableOpacity style={[styles.configBox, { flex: 1.2, marginRight: 8 }]} onPress={() => setShowDatePickerModal(true)}>
+                            <TouchableOpacity style={[styles.configBox, { flex: 1, marginRight: 8 }]} onPress={() => setShowDatePickerModal(true)}>
                                 <Text style={styles.configLabel}>{t.dateLabel}</Text>
                                 <Text style={styles.configValueText}>{formattedDate}</Text>
                                 <Text style={styles.configSubText}>{t.changeDate}</Text>
                             </TouchableOpacity>
-                            <View style={[styles.configBox, { flex: 0.8 }]}>
+                            <View style={[styles.configBox, { flex: 1 }]}>
                                 <Text style={styles.configLabel}>{t.guestsLabel}</Text>
                                 <TextInput style={styles.configInput} value={guests} onChangeText={setGuests} keyboardType="numeric" maxLength={4} placeholderTextColor="#A0968E" />
                                 <Text style={styles.configSubText}>{t.guestUnit}</Text>
@@ -1446,12 +1466,14 @@ const sendToTelegram = async (promo: PromoState | null, items: ServiceItem[]): P
                         announcements={announcements.storyItems}
                         onOpenService={announcementHandlers.onOpenService}
                         onSelectCategory={announcementHandlers.onSelectCategory}
+                        onAppAction={(a) => {
+                            if (a === 'studio') openStudio();
+                            else if (a === 'smeta') setActiveTab('cart');
+                            else if (a === 'concierge') setActiveTab('concierge');
+                            else if (a === 'search') setExploreVisible(true);
+                        }}
                     />
 
-                    <TouchableOpacity style={styles.searchPill} activeOpacity={0.8} onPress={() => { Haptics.selectionAsync(); setExploreVisible(true); }}>
-                        <Feather name="search" size={17} color={Brand.textMuted} />
-                        <Text style={styles.searchPillText} numberOfLines={1} maxFontSizeMultiplier={1.2}>{t.searchPlaceholder}</Text>
-                    </TouchableOpacity>
 
                     <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filterBar}>
                         <TouchableOpacity style={[styles.chip, styles.favChip, showFavorites && styles.activeChip]} onPress={() => { Haptics.selectionAsync(); setShowFavorites(v => !v); }}>
@@ -1505,7 +1527,7 @@ const sendToTelegram = async (promo: PromoState | null, items: ServiceItem[]): P
             )}
 
             {activeTab === 'cart' && (
-                <View style={styles.scrollArea}>
+                <View style={[styles.scrollArea, { paddingBottom: tabBarSpace }]}>
                 <ScrollView
                     ref={smetaScrollRef}
                     style={styles.scrollArea}
@@ -1664,7 +1686,7 @@ const sendToTelegram = async (promo: PromoState | null, items: ServiceItem[]): P
             )}
 
             {activeTab === 'concierge' && (
-                <ScrollView style={styles.scrollArea} contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+                <ScrollView style={styles.scrollArea} contentContainerStyle={[styles.scrollContent, { paddingBottom: tabBarSpace + 20 }]} showsVerticalScrollIndicator={false}>
                     <View style={styles.conciergeCard}>
                         <Text style={styles.conciergeBadge}>{t.conciergeBadge}</Text>
                         <Text style={styles.conciergeTitle}>{t.conciergeTitle}</Text>
@@ -1697,36 +1719,6 @@ const sendToTelegram = async (promo: PromoState | null, items: ServiceItem[]): P
                 </ScrollView>
             )}
 
-            {/* Bottom bar, Instagram-style: icon + small label; the active tab gets a filled icon. */}
-            <View style={[styles.tabBar, Platform.OS === 'android' && { paddingBottom: insets.bottom + 8 }]}>
-                {([
-                    { key: 'catalog', label: t.tabCatalog, icon: 'grid-outline', iconOn: 'grid', badge: 0 },
-                    { key: 'cart', label: t.tabCart, icon: 'receipt-outline', iconOn: 'receipt', badge: cart.length },
-                    { key: 'concierge', label: t.tabConcierge, icon: 'sparkles-outline', iconOn: 'sparkles', badge: 0 },
-                ] as const).map(tab => {
-                    const on = activeTab === tab.key;
-                    return (
-                        <TouchableOpacity key={tab.key} style={styles.tabItem} onPress={() => setActiveTab(tab.key)} activeOpacity={0.7}>
-                            <View>
-                                <Ionicons name={on ? tab.iconOn : tab.icon} size={24} color={on ? '#2C2623' : '#A0968E'} />
-                                {tab.badge > 0 && (
-                                    <View style={styles.tabBadge}>
-                                        <Text style={styles.tabBadgeText} allowFontScaling={false}>{tab.badge > 9 ? '9+' : tab.badge}</Text>
-                                    </View>
-                                )}
-                            </View>
-                            <Text style={[styles.tabText, on && styles.tabTextActive]} allowFontScaling={false} maxFontSizeMultiplier={1} numberOfLines={1}>{tab.label}</Text>
-                        </TouchableOpacity>
-                    );
-                })}
-                {studioVisible && (
-                    <TouchableOpacity style={styles.tabItem} onPress={openStudio} activeOpacity={0.7}>
-                        <Ionicons name="heart" size={24} color="#C9A24A" />
-                        <Text style={[styles.tabText, styles.tabTextStudio]} allowFontScaling={false} maxFontSizeMultiplier={1} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>{t.tabStudio}</Text>
-                    </TouchableOpacity>
-                )}
-            </View>
-
             {/* 'popup' banners now live in the Stories row above the catalog */}
 
             {/* INSTAGRAM-STYLE EXPLORE SEARCH (overlay; the detail modal opens on top of it) */}
@@ -1739,7 +1731,47 @@ const sendToTelegram = async (promo: PromoState | null, items: ServiceItem[]): P
                 tagLabel={resolveTagLabel}
                 formatPrice={formatCurrency}
                 onSearch={metaEvents.search}
+                bottomSpace={tabBarSpace + 8}
             />
+
+            {/* Bottom bar, Instagram-style: icon + small label; the active tab gets a filled icon. */}
+            <View
+                style={[styles.tabBar, { bottom: tabBarBottom }]}
+                onLayout={e => { const h = Math.round(e.nativeEvent.layout.height); if (Math.abs(h - tabBarH) > 1) setTabBarH(h); }}>
+                {([
+                    { key: 'catalog', label: t.tabCatalog, icon: 'grid-outline', iconOn: 'grid', badge: 0 },
+                    { key: 'cart', label: t.tabCart, icon: 'receipt-outline', iconOn: 'receipt', badge: cart.length },
+                    { key: 'concierge', label: t.tabConcierge, icon: 'sparkles-outline', iconOn: 'sparkles', badge: 0 },
+                ] as const).flatMap(tab => {
+                    const on = activeTab === tab.key && !exploreVisible;
+                    const searchTab = tab.key === 'catalog' ? [(
+                        <TouchableOpacity key="search" style={styles.tabItem} onPress={() => { Haptics.selectionAsync(); setExploreVisible(true); }} activeOpacity={0.7}>
+                            <Ionicons name={exploreVisible ? 'search' : 'search-outline'} size={22} color={exploreVisible ? '#2C2623' : '#A0968E'} />
+                            <Text style={[styles.tabText, exploreVisible && styles.tabTextActive]} allowFontScaling={false} maxFontSizeMultiplier={1} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>{t.tabSearch}</Text>
+                        </TouchableOpacity>
+                    )] : [];
+                    return [(
+                        <TouchableOpacity key={tab.key} style={styles.tabItem} onPress={() => { setExploreVisible(false); setActiveTab(tab.key); }} activeOpacity={0.7}>
+                            <View>
+                                <Ionicons name={on ? tab.iconOn : tab.icon} size={22} color={on ? '#2C2623' : '#A0968E'} />
+                                {tab.badge > 0 && (
+                                    <View style={styles.tabBadge}>
+                                        <Text style={styles.tabBadgeText} allowFontScaling={false}>{tab.badge > 9 ? '9+' : tab.badge}</Text>
+                                    </View>
+                                )}
+                            </View>
+                            <Text style={[styles.tabText, on && styles.tabTextActive]} allowFontScaling={false} maxFontSizeMultiplier={1} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>{tab.label}</Text>
+                        </TouchableOpacity>
+                    ), ...searchTab];
+                })}
+                {studioVisible && (
+                    <TouchableOpacity style={styles.tabItem} onPress={openStudio} activeOpacity={0.7}>
+                        <Ionicons name="heart" size={22} color="#C9A24A" />
+                        <Text style={[styles.tabText, styles.tabTextStudio]} allowFontScaling={false} maxFontSizeMultiplier={1} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>{t.tabStudio}</Text>
+                    </TouchableOpacity>
+                )}
+            </View>
+
 
             {/* DATE PICKER MODAL */}
             <Modal animationType="fade" onRequestClose={() => setShowDatePickerModal(false)} transparent visible={showDatePickerModal}>
@@ -1963,6 +1995,24 @@ const sendToTelegram = async (promo: PromoState | null, items: ServiceItem[]): P
 
             <PartnerPortal lang={lang} visible={showPartnerPortal} onClose={closePartnerPortal} target={portalTarget} />
             <CustomerPortal lang={lang} visible={showCustomerPortal} onClose={closeCustomerPortal} target={portalTarget} />
+            <Modal visible={studioHint && !signedIn} transparent animationType="fade" onRequestClose={dismissStudioHint} statusBarTranslucent>
+                <TouchableOpacity style={styles.studioSheetBackdrop} activeOpacity={1} onPress={dismissStudioHint}>
+                    <TouchableOpacity activeOpacity={1} style={styles.studioSheet}>
+                        <TouchableOpacity onPress={dismissStudioHint} style={styles.studioSheetClose} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
+                            <Ionicons name="close" size={16} color="#8A7E75" />
+                        </TouchableOpacity>
+                        <View style={styles.studioSheetIcon}><Ionicons name="heart" size={18} color="#FFF" /></View>
+                        <Text style={styles.studioSheetTitle} maxFontSizeMultiplier={1.1}>{lang === 'ru' ? 'Моя свадьба' : lang === 'en' ? 'My Wedding' : 'Mənim Toyum'}</Text>
+                        <Text style={styles.studioSheetText} maxFontSizeMultiplier={1.1}>{t.studioHintTitle}</Text>
+                        <TouchableOpacity style={styles.studioSheetBtnMain} onPress={() => studioPick('customer')} activeOpacity={0.85}>
+                            <Text style={styles.studioSheetBtnMainText} maxFontSizeMultiplier={1.1}>{t.studioAsCustomer}</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity style={styles.studioSheetBtnAlt} onPress={() => studioPick('partner')} activeOpacity={0.85}>
+                            <Text style={styles.studioSheetBtnAltText} maxFontSizeMultiplier={1.1}>{t.studioAsPartner}</Text>
+                        </TouchableOpacity>
+                    </TouchableOpacity>
+                </TouchableOpacity>
+            </Modal>
         </SafeAreaView>
     );
 }
@@ -2040,10 +2090,10 @@ const styles = StyleSheet.create(premiumStyles(scaled({
     partnerImageHint: { fontSize: 11, color: '#B0392C', marginTop: 6 },
     scrollArea: { flex: 1 },
     scrollContent: { padding: 16, paddingBottom: 80 },
-    configCard: { backgroundColor: '#FFF', padding: 16, borderRadius: 16, borderWidth: 1, borderColor: '#EFECE6', marginBottom: 16 },
+    configCard: { backgroundColor: '#FFF', padding: 12, borderRadius: 16, borderWidth: 1, borderColor: '#EFECE6', marginBottom: 14 },
     configHeader: { fontSize: 11, fontWeight: '700', letterSpacing: 1, color: '#8A7E75', marginBottom: 12 },
-    configRow: { flexDirection: 'row', marginBottom: 12 },
-    configBox: { backgroundColor: '#FAF8F5', padding: 12, borderRadius: 12, borderWidth: 1, borderColor: '#EFECE6' },
+    configRow: { flexDirection: 'row', marginBottom: 10 },
+    configBox: { backgroundColor: '#FAF8F5', paddingVertical: 9, paddingHorizontal: 11, borderRadius: 12, borderWidth: 1, borderColor: '#EFECE6' },
     configLabel: { fontSize: 10, textTransform: 'uppercase', color: '#8A7E75', fontWeight: '600' },
     configValueText: { fontSize: 15, fontWeight: '700', color: '#2C2623', marginTop: 4 },
     configSubText: { fontSize: 10, color: '#A0968E', marginTop: 2 },
@@ -2061,8 +2111,6 @@ const styles = StyleSheet.create(premiumStyles(scaled({
     contactBtn: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, height: 46, borderRadius: 14, borderWidth: 1, borderColor: Brand.border, backgroundColor: Brand.white },
     contactWhatsappBtn: { backgroundColor: '#25D366', borderColor: '#25D366' },
     contactBtnText: { fontSize: 15, fontWeight: '700', color: Brand.ink },
-    searchPill: { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: Brand.white, borderRadius: 14, borderWidth: 1, borderColor: Brand.border, paddingHorizontal: 14, height: 44, marginBottom: 14 },
-    searchPillText: { flex: 1, fontSize: 14, color: Brand.textPlaceholder },
     chip: { paddingVertical: 8, paddingHorizontal: 16, borderRadius: 20, backgroundColor: '#FFF', borderWidth: 1, borderColor: '#EFECE6', marginRight: 8, flexShrink: 0 },
     activeChip: { backgroundColor: '#2C2623', borderColor: '#2C2623' },
     chipText: { fontSize: 12, color: '#6A625C', fontWeight: '500' },
@@ -2148,15 +2196,25 @@ const styles = StyleSheet.create(premiumStyles(scaled({
     conciergeFeatureBox: { backgroundColor: '#FFF', padding: 14, borderRadius: 12, borderWidth: 1, borderColor: '#EFECE6' },
     conciergeFeatureTitle: { fontSize: 13, fontWeight: '700', color: '#2C2623', marginBottom: 4 },
     conciergeFeatureDesc: { fontSize: 12, color: '#8A7E75' },
-    tabBar: { flexDirection: 'row', backgroundColor: '#FFF', borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: '#E4DED4', paddingBottom: Platform.OS === 'ios' ? 22 : 8, paddingTop: 8 },
-    tabItem: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingTop: 2, gap: 3 },
-    tabText: { fontSize: 10, fontWeight: '600', color: '#A0968E', letterSpacing: 0.3, includeFontPadding: false },
+    tabBar: { position: 'absolute', left: 14, right: 14, flexDirection: 'row', alignItems: 'center', backgroundColor: 'rgba(255,255,255,0.92)', borderRadius: 32, paddingVertical: 8, paddingHorizontal: 6, borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(160,150,142,0.30)', shadowColor: '#2C2623', shadowOpacity: 0.12, shadowRadius: 16, shadowOffset: { width: 0, height: 6 }, elevation: 12, zIndex: 60 },
+    tabItem: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 2, paddingHorizontal: 2, minWidth: 0 },
+    tabText: { fontSize: 9, fontWeight: '600', color: '#A0968E', letterSpacing: 0.2, includeFontPadding: false, maxWidth: '100%' },
     tabBadge: { position: 'absolute', top: -4, right: -10, minWidth: 17, height: 17, borderRadius: 9, paddingHorizontal: 4, backgroundColor: '#C9A24A', alignItems: 'center', justifyContent: 'center', borderWidth: 1.5, borderColor: '#FFF' },
     tabBadgeText: { color: '#FFF', fontSize: 9, fontWeight: '800' },
     tabTextActive: { color: '#2C2623' },
+    studioSheetBackdrop: { flex: 1, backgroundColor: 'rgba(28,20,12,0.40)', justifyContent: 'center', alignItems: 'center', padding: 28 },
+    studioSheet: { width: '100%', maxWidth: 310, backgroundColor: '#FFFDF9', borderRadius: 22, paddingHorizontal: 20, paddingTop: 22, paddingBottom: 18, alignItems: 'center', borderWidth: 1, borderColor: '#F1E6CF' },
+    studioSheetClose: { position: 'absolute', top: 10, right: 10, width: 28, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
+    studioSheetIcon: { width: 38, height: 38, borderRadius: 19, backgroundColor: '#C9A24A', alignItems: 'center', justifyContent: 'center', marginBottom: 10 },
+    studioSheetTitle: { fontFamily: 'CormorantGaramond_600SemiBold', fontSize: 24, color: '#2C2623', letterSpacing: 0.3 },
+    studioSheetText: { fontSize: 13, color: '#8A7E75', textAlign: 'center', lineHeight: 19, marginTop: 4, marginBottom: 16, paddingHorizontal: 6 },
+    studioSheetBtnMain: { alignSelf: 'stretch', backgroundColor: '#2C2623', borderRadius: 13, paddingVertical: 12, alignItems: 'center' },
+    studioSheetBtnMainText: { color: '#FFF', fontSize: 14, fontWeight: '600' },
+    studioSheetBtnAlt: { alignSelf: 'stretch', borderRadius: 13, paddingVertical: 11, alignItems: 'center', marginTop: 8, borderWidth: 1, borderColor: '#E8DFD0' },
+    studioSheetBtnAltText: { color: '#2C2623', fontSize: 14, fontWeight: '500' },
     tabTextStudio: { color: '#B8902F', fontWeight: '700' },
     modalOverlayCenter: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'center', alignItems: 'center', paddingHorizontal: 20 },
-    datePickerModalContent: { width: '100%', maxWidth: 360, backgroundColor: '#FFF', borderRadius: 20, padding: 16, elevation: 5, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.25, shadowRadius: 4 },
+    datePickerModalContent: { width: '100%', maxWidth: 330, backgroundColor: '#FFF', borderRadius: 20, padding: 12, elevation: 5, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.25, shadowRadius: 4 },
     modalOverlayBottom: { flex: 1, justifyContent: 'flex-end' },
     modalContentBottom: { backgroundColor: '#FFF', borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 20, height: '90%' },
     closeXBtn: { alignSelf: 'flex-end', padding: 4, marginBottom: 8 },

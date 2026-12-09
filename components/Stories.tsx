@@ -4,7 +4,9 @@
 // Stories come from three places:
 //  - "New": the latest services added to the catalog
 //  - "Top": the best-rated services
-//  - every 'popup' banner from Supabase app_announcements (managed by the team)
+//  - every 'popup' banner from Supabase app_announcements (managed by the team):
+//    any number, own ring colour, several slides, buttons that open a service,
+//    a category, a link, Mənim Toyum, the estimate, the concierge or the search
 // Seen stories get a grey ring; unseen ones a gold ring.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Easing, Modal, Pressable, ScrollView, StatusBar, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
@@ -16,7 +18,8 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { premiumStyles } from '@/lib/typography';
 import { scaled } from '@/lib/responsive';
-import type { Announcement } from '@/components/Announcements';
+import type { Announcement, StoryAction } from '@/components/Announcements';
+import { openLink } from '@/lib/openLink';
 import { useStoryExclusions } from '@/lib/storyExclusions';
 import { pickAnnouncementText } from '@/components/Announcements';
 
@@ -46,8 +49,19 @@ interface Story {
     label: string;
     cover?: string;
     icon: keyof typeof Feather.glyphMap;
+    ring?: string[]; // gradient for an unseen story
     slides: Slide[];
 }
+
+// Ring colours a story can have (set in Supabase: app_announcements.ring)
+const RINGS: Record<string, string[]> = {
+    gold: ['#F1D88A', '#C9A44C', '#8E6B23'],
+    red: ['#FF8A7A', '#E0393E', '#9E1B2B'],       // New Year / sale
+    green: ['#9BE3B0', '#3E9E64', '#1E6B40'],
+    blue: ['#9CC7FF', '#3B6EA8', '#1F3F73'],
+    rainbow: ['#FEDA75', '#FA7E1E', '#D62976', '#962FBF', '#4F5BD5'],
+};
+export type AppAction = 'studio' | 'smeta' | 'concierge' | 'search';
 
 const SEEN_KEY = 'toyolsun.stories.seen';
 const SLIDE_MS = 5000;
@@ -67,11 +81,13 @@ interface Props {
     announcements: Announcement[];
     onOpenService: (serviceId: string) => void;
     onSelectCategory: (category: string) => void;
+    /** Opens a part of the app: Mənim Toyum, the estimate, the concierge or the search. */
+    onAppAction?: (action: AppAction) => void;
 }
 
-export default function Stories({ lang, services, announcements, onOpenService, onSelectCategory }: Props) {
-    const handlers = useRef({ onOpenService, onSelectCategory });
-    handlers.current = { onOpenService, onSelectCategory };
+export default function Stories({ lang, services, announcements, onOpenService, onSelectCategory, onAppAction }: Props) {
+    const handlers = useRef({ onOpenService, onSelectCategory, onAppAction });
+    handlers.current = { onOpenService, onSelectCategory, onAppAction };
     const tx = TEXT[lang];
     const [seen, setSeen] = useState<string[]>([]);
     const [openIndex, setOpenIndex] = useState<number | null>(null);
@@ -109,27 +125,55 @@ export default function Stories({ lang, services, announcements, onOpenService, 
         const top = [...withPhoto].sort((a, b) => parseFloat(b.rating || '0') - parseFloat(a.rating || '0')).slice(0, 6);
         if (top.length) list.push({ key: `top-${top.map(s => s.id).join('.')}`, label: tx.topLabel, cover: photo(top[0]), icon: 'award', slides: top.map(serviceSlide) });
 
+        // What a button opens. Unknown or incomplete targets show no button.
+        const actionFor = (action: string | null | undefined, rawValue: string | null | undefined): (() => void) | undefined => {
+            const value = (rawValue || '').trim();
+            switch (action as StoryAction | undefined) {
+                case 'service': return value ? () => handlers.current.onOpenService(value) : undefined;
+                case 'category': return value ? () => handlers.current.onSelectCategory(value) : undefined;
+                case 'url': return /^https?:\/\//i.test(value) ? () => { openLink(value).catch(() => {}); } : undefined;
+                case 'studio': case 'smeta': case 'concierge': case 'search': {
+                    const app = action as AppAction;
+                    return handlers.current.onAppAction ? () => handlers.current.onAppAction?.(app) : undefined;
+                }
+                default: return undefined;
+            }
+        };
+        const field = (row: Record<string, any>, name: string) => (row[`${name}_${lang}`] || row[`${name}_az`] || '') as string;
+
+        const team: Story[] = [];
         for (const a of announcements) {
-            const value = (a.action_value || '').trim();
-            const onPress = !a.action || !value ? undefined
-                : a.action === 'service' ? () => handlers.current.onOpenService(value)
-                : a.action === 'category' ? () => handlers.current.onSelectCategory(value)
-                : undefined;
             const title = pickAnnouncementText(a, 'title', lang);
-            list.push({
-                key: `ann-${a.id}`,
-                label: title.length > 10 ? `${title.slice(0, 9)}…` : title,
+            const first: Slide = {
+                image: a.image_url || undefined,
+                title,
+                body: pickAnnouncementText(a, 'body', lang) || undefined,
+                onPress: actionFor(a.action, a.action_value),
+            };
+            first.button = first.onPress ? (pickAnnouncementText(a, 'button', lang) || tx.view) : undefined;
+            const extra: Slide[] = (Array.isArray(a.slides) ? a.slides : []).slice(0, 10).map(sl => {
+                const onPress = actionFor(sl.action, sl.action_value);
+                return {
+                    image: sl.image_url || a.image_url || undefined,
+                    title: field(sl, 'title') || title,
+                    body: field(sl, 'body') || undefined,
+                    button: onPress ? (field(sl, 'button') || tx.view) : undefined,
+                    onPress,
+                };
+            });
+            const label = (a as any)[`label_${lang}`] || a.label_az || (title.length > 10 ? `${title.slice(0, 9)}…` : title);
+            const story: Story = {
+                key: `ann-${a.id}-${extra.length}`,
+                label,
                 cover: a.image_url || undefined,
                 icon: 'gift',
-                slides: [{
-                    image: a.image_url || undefined,
-                    title,
-                    body: pickAnnouncementText(a, 'body', lang) || undefined,
-                    button: onPress ? (pickAnnouncementText(a, 'button', lang) || tx.view) : undefined,
-                    onPress,
-                }],
-            });
+                ring: a.ring ? RINGS[a.ring] : undefined,
+                slides: [first, ...extra],
+            };
+            // priority 100+ = before the automatic "New" / "Top" stories
+            if ((a.priority ?? 0) >= 100) team.push(story); else list.push(story);
         }
+        list.unshift(...team);
         return list;
     }, [services, announcements, lang, tx, hiddenFromStories]);
 
@@ -145,7 +189,7 @@ export default function Stories({ lang, services, announcements, onOpenService, 
                             {isSeen ? (
                                 <View style={[styles.ring, styles.ringSeen]}>{renderAvatar(s)}</View>
                             ) : (
-                                <LinearGradient colors={['#F1D88A', '#C9A44C', '#8E6B23']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.ring}>
+                                <LinearGradient colors={(s.ring ?? RINGS.gold) as [string, string, ...string[]]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.ring}>
                                     {renderAvatar(s)}
                                 </LinearGradient>
                             )}

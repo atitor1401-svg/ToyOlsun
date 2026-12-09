@@ -44,6 +44,8 @@ interface Props<T extends ExploreService> {
     formatPrice: (value: number) => string;
     /** Called once per saved search term (for analytics). */
     onSearch?: (term: string) => void;
+    /** Space kept free at the bottom (the floating tab bar stays visible over the search). */
+    bottomSpace?: number;
 }
 
 const TEXT = {
@@ -111,7 +113,7 @@ const dailyOrder = <T extends ExploreService>(items: T[]): T[] => {
 const coverOf = (s: ExploreService) => s.images?.[0] || s.img;
 
 export default function ExploreSearch<T extends ExploreService>({
-    visible, onClose, services, lang, onOpenService, tagLabel, formatPrice, onSearch,
+    visible, onClose, services, lang, onOpenService, tagLabel, formatPrice, onSearch, bottomSpace,
 }: Props<T>) {
     const t = TEXT[lang];
     const insets = useSafeAreaInsets();
@@ -129,9 +131,10 @@ export default function ExploreSearch<T extends ExploreService>({
     useEffect(() => {
         if (visible) {
             setMounted(true);
+            // No automatic keyboard: people first see recent searches and categories,
+            // and tap the field themselves when they want to type.
             Animated.timing(appear, { toValue: 1, duration: 220, useNativeDriver: true }).start();
-            const focus = setTimeout(() => inputRef.current?.focus(), 250);
-            return () => clearTimeout(focus);
+            return;
         }
         Keyboard.dismiss();
         Animated.timing(appear, { toValue: 0, duration: 180, useNativeDriver: true }).start(({ finished }) => {
@@ -448,7 +451,7 @@ export default function ExploreSearch<T extends ExploreService>({
                     keyExtractor={item => item.id}
                     keyboardShouldPersistTaps="handled"
                     keyboardDismissMode="on-drag"
-                    contentContainerStyle={{ paddingBottom: insets.bottom + 24 }}
+                    contentContainerStyle={{ paddingBottom: (bottomSpace ?? insets.bottom) + 24 }}
                     ListHeaderComponent={
                         <View>
                             {matchingTags.length > 0 && (
@@ -503,7 +506,7 @@ export default function ExploreSearch<T extends ExploreService>({
                     maxToRenderPerBatch={2}
                     updateCellsBatchingPeriod={60}
                     removeClippedSubviews
-                    contentContainerStyle={{ paddingBottom: insets.bottom + 24 }}
+                    contentContainerStyle={{ paddingBottom: (bottomSpace ?? insets.bottom) + 24 }}
                 />
             )}
         </Animated.View>
@@ -511,7 +514,7 @@ export default function ExploreSearch<T extends ExploreService>({
 }
 
 const styles = StyleSheet.create(premiumStyles({
-    overlay: { backgroundColor: Brand.cream, zIndex: 50, elevation: 50 },
+    overlay: { backgroundColor: Brand.cream, zIndex: 50, elevation: 10 },
     row: { flexDirection: 'row' },
 
     searchRow: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14, paddingBottom: 10 },

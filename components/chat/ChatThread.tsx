@@ -2,7 +2,7 @@
 // from the service page (customer) or from the messages list (both sides).
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-    ActivityIndicator, FlatList, KeyboardAvoidingView, Modal, Platform, StyleSheet, Text,
+    ActivityIndicator, FlatList, KeyboardAvoidingView, Modal, StyleSheet, Text,
     TextInput, TouchableOpacity, View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -112,7 +112,8 @@ export default function ChatThread({ visible, conversationId, userId, role, titl
                     <View style={{ width: 34 }} />
                 </View>
 
-                <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+                {/* Android is edge-to-edge: the window does not shrink for the keyboard, so lift the view on both platforms. */}
+                <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
                     {loading ? (
                         <ActivityIndicator color={Colors.gold} style={{ marginTop: 40 }} />
                     ) : loadFailed ? (

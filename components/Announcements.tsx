@@ -26,9 +26,14 @@ interface Announcement {
     body_az: string | null; body_ru: string | null; body_en: string | null;
     button_az: string | null; button_ru: string | null; button_en: string | null;
     image_url: string | null;
-    action: 'service' | 'category' | 'url' | null;
+    action: StoryAction | null;
     action_value: string | null;
+    // Stories v2 (optional; older rows simply don't have them)
+    label_az?: string | null; label_ru?: string | null; label_en?: string | null;
+    ring?: 'gold' | 'red' | 'green' | 'blue' | 'rainbow' | null;
+    slides?: Record<string, string | null>[] | null;
 }
+export type StoryAction = 'service' | 'category' | 'url' | 'studio' | 'smeta' | 'concierge' | 'search';
 
 const SEEN_KEY = 'toyolsun.announcements.seen';
 const CLOSE = { az: 'Bağla', ru: 'Закрыть', en: 'Close' };
